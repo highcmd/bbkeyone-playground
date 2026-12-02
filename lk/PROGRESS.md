@@ -107,6 +107,43 @@
     only remaining barrier; the DMA/SMMU part is proven.
 - Next: either explicit acceptance of the MMIO-crossing hardware risk,
   or stop C1 here and continue with other LK bug classes / unlock logic.
+
+## Second opinion (independent Claude review, 2026-12-02): **NO-GO**
+
+Owner accepted the MMIO hardware risk, and a second reviewer was asked to
+vet the "rewrite LK code with one patch" plan. Verdict: NO-GO for a
+structural reason, not caution.
+
+1. **The stream cannot reach LK (fatal).** Destination is monotonic
+   `(0xA0100200 + j) mod 2^32`; `download_base` is fixed by
+   `target_get_scratch_address` (0x8f6013b0). After the wrap it hits, in
+   order: pshold `0x601d4` (j=0x5FF5FFD4, ~6 MB post-wrap), vmpm
+   `0x4ab000`, pinctrl, clocks, **DWC/USB `0x700c100` (j=0x66F0BF00)**,
+   eMMC, WDT — all long before LK at j=0xEF4FFE00. Zeroing PS_HOLD or
+   DCTL/DCFG/GUSB*PHYCFG stops the SoC or the USB DMA itself. No
+   reordering/start manipulation exists. C1 is therefore unable to reach
+   LK code on this memory map.
+2. **The unlock premise was wrong.** Returning 1 at 0x8f63a800 only
+   dispatches non-whitelisted handlers. `set_device_unlock` (0x8f62e7cc)
+   is lock-only: it compares the request with the .data template at
+   `[0x8f798bec]` (device+0x10, which ships 1) and prints "already
+   unlocked" without writing. The real record is RPMB/keymaster cmd 0x203
+   via `write_device_info_rpmb` (0x8f627258), fuse-gated. A dispatch-only
+   code-exec demo is possible; unlock is not.
+3. **I-cache hazard.** The patched line may stay cached: the authboot
+   function was executed for `download:1`, and no `IC IALLU`
+   (0x8f627c98) is issued on this path. Identical bytes protect the
+   running loop; they do not make the patch visible.
+4. Arithmetic was confirmed (j_img 0xEF4FFE00, patch 0xEF53A600, stop
+   0xEF53A608; 0xEF53A808 including the 512-B trigger). `fb_raw.py` lacks
+   `--lk-patch` and caps at 0x5FF00000.
+
+Decision: **do not fire the 4 GB stream** — no path to LK, hardware risk.
+C1 is fully characterized: a sustained, USB-reset-recoverable DMA write
+over high RAM, structurally unable to reach LK because it must traverse
+its own controller/PS_HOLD. `lk/tools/lk_plan.py` keeps the verified plan
+for the record. Next: a different LK bug class (USB control path,
+command-dispatch logic) or TEE/unlock leads.
 - 2026-12-02 USB-control start: descriptor name/type tables at
   **0x8f6d2c00** (strings at 0x8f6d2de0..2e6c; GET_DESCRIPTOR 0x8f6d2e14,
   SET_DESCRIPTOR 0x8f6d2e24) and the mirrored 16-entry table at
