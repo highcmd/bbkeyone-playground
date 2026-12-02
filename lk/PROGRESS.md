@@ -144,6 +144,41 @@ over high RAM, structurally unable to reach LK because it must traverse
 its own controller/PS_HOLD. `lk/tools/lk_plan.py` keeps the verified plan
 for the record. Next: a different LK bug class (USB control path,
 command-dispatch logic) or TEE/unlock leads.
+
+## AuthBoot socket discovered (2026-12-02)
+
+The `pcauthtool` in the ABT975 autoloader speaks a host-facing AuthBoot
+socket in fastboot mode:
+
+- Transport: **interface 1, EP2 OUT=0x02 / EP2 IN=0x82**, 512-byte
+  packets (libusbauth log: "Interface: 1, In Endpoint 130, Out Endpoint:
+  2, Packet Size: 512"). Interface 0 is fastboot (EP1).
+- Host request captured with gdb on `libusb_bulk_transfer` (pcauthtool
+  has debug info; args are at ebp+8.., breakpoint is post-prologue):
+  28 B = `01 87 a7 bb` (cookie 0xbba78701), `00 20 00 00` (type 0x2000),
+  `03 00 01 00` (version 0x00010003), `"Linux"` + zeros.
+- Device response (548 B) starts `01 87 a7 bb 01 20 00 00` (type 0x2001)
+  then a TLV of strings: BSN "1164284304", primary_bc_ver "ABT975",
+  "0x10001", msm_nChipVer "AAK171", backup_bc_ver, product "bbb100",
+  "ABT975", processor ID, "bbb100emea", "false".
+- LK side: 0x8f63a9dc validates cookie/len (8..528, else the
+  "Invalid sock message size/cookie" strings at 0x8f6e1150/1184) and
+  copies into `resp_msg` (0x8f7cb6ac); it is the **send** path (called
+  with a 12-B 0x1011 message by 0x8f63b028 via the wrapper 0x8f63c3a0
+  and the callback slot 0x8f7cbcc4). The receive path uses the other
+  slot 0x8f7cbd48 / wrapper 0x8f63c310; the transport's read
+  length/buffer is still unidentified.
+- `lk/tools/fb_raw.py` now supports `--iface/--ep-in/--ep-out/--raw-hex/
+  --reads`; replaying the 28-B request yields the device-info TLV.
+- C1 on the socket receive did **not** trigger: 1024/1536/2048-byte host
+  transfers neither wedged the fastboot loop nor the socket; the read is
+  likely a multiple-of-512 request (no pad TRB) or a different driver
+  path. No write primitive found on this variant yet.
+
+Next for this surface: identify the receive read length/buffer
+(0x8f7cbd48 callback and its caller), test message types/fields, and
+check the IN/transmit pad accounting for a possible LK RAM over-read
+(info leak) rather than a write.
 - 2026-12-02 USB-control start: descriptor name/type tables at
   **0x8f6d2c00** (strings at 0x8f6d2de0..2e6c; GET_DESCRIPTOR 0x8f6d2e14,
   SET_DESCRIPTOR 0x8f6d2e24) and the mirrored 16-entry table at
