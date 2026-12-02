@@ -84,3 +84,12 @@
   hardware damage (MMIO writes). Prepared, not fired; needs an explicit
   go for that specific dynamic test. A "safe" C1-only probe just hangs
   the device and confirms a known bug, so it is not worth the cycle.
+- 2026-12-02 USB-control start: descriptor name/type tables at
+  **0x8f6d2c00** (strings at 0x8f6d2de0..2e6c; GET_DESCRIPTOR 0x8f6d2e14,
+  SET_DESCRIPTOR 0x8f6d2e24) and the mirrored 16-entry table at
+  **0x8f6d85c0**. 0x7FFF sites: 0x8f680ec4 (arg r2 to 0x8f680994) and
+  0x8f681e34 (stored to [r4+0x1fc]) — not yet proven to be the descriptor
+  size check; the "Size exceeds ... (0x7FFF)" string 0x8f6d5610 has no
+  literal/MOVW ref found. Next: locate the setup dispatcher that indexes
+  the table and the SET_DESCRIPTOR path; look for wLength-driven
+  alloc/copy.
