@@ -203,6 +203,13 @@ check the IN/transmit pad accounting for a possible LK RAM over-read
   length/buffer and any host-length copy bugs live.
 
 New next step: fuzz the type handlers with host-controlled payloads.
+First scan (2026-12-02): 0x2000 (0x8f63b72c) only checks type, reads
+[msg+8], and builds/sends replies (0x8f63b028). **0x2005 (0x8f63cbc0)
+is the lead**: it reads a 16-bit length at `[msg+0xc]` (r7), checks
+`cmp r7,#512`, reads `[msg+0xe]`, and calls 0x8f63c7f0 / 0x8f63c47c
+before writing state at [r5+0x758]. Check whether that length is
+validated against the actual message size/buffer and what 0x8f63c7f0
+copies where — a candidate for an LK length/copy bug without C1.
 The interesting parsers are 0x2000 (device-info request, 0x8f63b72c),
 0x2005 (password response, 0x8f63cbc0 / "Invalid password response
 size" 0x8f6e1210), and 0x1014. Look for a length field copied into a
