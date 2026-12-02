@@ -210,6 +210,29 @@ is the lead**: it reads a 16-bit length at `[msg+0xc]` (r7), checks
 before writing state at [r5+0x758]. Check whether that length is
 validated against the actual message size/buffer and what 0x8f63c7f0
 copies where — a candidate for an LK length/copy bug without C1.
+
+### 0x2005 handler overflow candidate (detailed, 2026-12-02)
+
+`0x8f63cbc0(state=r0, msg=r1)`:
+- requires `[msg+4] == 0x2005` and `[msg+8] == 0`;
+- `r7 = u16[msg+0xc] + u16[msg+0xe] + 4` (uxth);
+- `cmp r7, #512; bhi invalid` — the ONLY length check;
+- if `[state+0x54] != 0` and slot `[state + idx*112 + 88] == 1`
+  (idx = `[state+0x758]`, stride 112), it calls
+  `0x8f65c4f4(slot+0x24, msg+0xc, r7)` — a copy of up to 512 bytes into a
+  slot whose destination space is only `112 - 0x24 = 76` bytes.
+  **Overflow of up to 436 bytes into the state struct / adjacent slots**
+  if the state flags are active.
+- Else path: if `[state+0x75c] != 0` and `[0x8f7cbd4c] != 0`, it copies
+  `r7` bytes to the heap buffer pointed by `[0x8f7cbd50]`
+  (`0x8f65c750(buf, msg+0xc, r7)`); that buffer's size/validation is not
+  yet checked.
+- Reachability gate: `[state+0x54]` and the slot state must be set by the
+  AuthBoot password/DEV_PASSWORD flow (auth_password 0x8f63aae8). On this
+  no-device-password unit the flow may auto-skip, so the gate is unproven;
+  next inspect who writes `state+0x54`, `state+0x75c` and the slot word,
+  and whether a benign type-1 command (`oem enable-usb-reset`) activates
+  the flow without eMMC writes.
 The interesting parsers are 0x2000 (device-info request, 0x8f63b72c),
 0x2005 (password response, 0x8f63cbc0 / "Invalid password response
 size" 0x8f6e1210), and 0x1014. Look for a length field copied into a
