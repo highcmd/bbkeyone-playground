@@ -97,8 +97,11 @@ sends BIDE commands:
   signature (+0x424).
 - `2005` validate-keypair -> `31` for a non-point public key, `32` for a valid
   P-256 point that does not match the store.
-- `2000` add-section -> `140` even for a normal user page (TZ shared-buffer
-  registration rejected); `2004` -> `145`.
+- `2000` add-section -> `140` in 0 ms for every address/size: the TZ
+  shared-buffer service is never initialised on this firmware (the only
+  kernel caller, `secop_kernel_module_init`, is not compiled); `2004` -> `145`.
+- the 44-byte `report_hash` is inserted verbatim into `<kbidehash>` with no
+  XML escaping and is signed by the TEE (content injection, bounded to 44 B).
 
 Run it after the exploit parks (`[P] pathtrust_enforce now=0`):
 `bash tools/run_bide.sh`. A successful call advances the TA counter without

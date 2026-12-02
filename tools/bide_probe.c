@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 struct QSEECom_handle;
@@ -56,6 +57,22 @@ static void on_alarm(int s) { (void)s; alarmed = 1; }
 static uint8_t hashes[MAX_HASHES][SHA512_SIZE];
 static int nhash;
 
+/* Physical address of a mapped user page via /proc/self/pagemap (root). */
+static uint64_t va_to_phys(const void *p)
+{
+    long ps = sysconf(_SC_PAGESIZE);
+    uint64_t e = 0;
+    int fd = open("/proc/self/pagemap", O_RDONLY);
+    if (fd < 0)
+        return 0;
+    off_t off = ((uintptr_t)p / (uintptr_t)ps) * 8;
+    if (pread(fd, &e, 8, off) != 8)
+        e = 0;
+    close(fd);
+    uint64_t pfn = e & ((1ULL << 55) - 1);
+    return (pfn << 12) | ((uintptr_t)p & ((uintptr_t)ps - 1));
+}
+
 static int send_one(struct QSEECom_handle *h, uint32_t cmd,
                     uint32_t counter_idx, const void *body, uint32_t body_len,
                     uint8_t *rsp, uint32_t rsp_len)
@@ -72,10 +89,15 @@ static int send_one(struct QSEECom_handle *h, uint32_t cmd,
     alarmed = 0;
     alarm(6);
     errno = 0;
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
     int rc = QSEECom_send_cmd(h, sb, slen, rsp, rsp_len);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
     alarm(0);
-    printf("cmd=%u ctr=%u rc=%d%s status=%u\n", cmd, counter_idx, rc,
-           alarmed ? " ALARM" : "", *(uint32_t *)rsp);
+    long ms = (t1.tv_sec - t0.tv_sec) * 1000 +
+              (t1.tv_nsec - t0.tv_nsec) / 1000000;
+    printf("cmd=%u ctr=%u rc=%d%s status=%u ms=%ld\n", cmd, counter_idx, rc,
+           alarmed ? " ALARM" : "", *(uint32_t *)rsp, ms);
     if (getenv("BIDE_DUMP")) {
         int n = rsp_len < 1200 ? (int)rsp_len : 1200;
         for (int i = 0; i < n; i += 16) {
@@ -161,11 +183,13 @@ int main(int argc, char **argv)
     uint32_t version = 0xffffffffu;
     int fill = -1;
     uint32_t o_addr = 0, o_size = 0, o_flags = 0;
-    int selfpage = 0, pubgen = 0;
-    const char *privstore = NULL;
+    int selfpage = 0, pubgen = 0, sbufphys = 0;
+    const char *privstore = NULL, *report = NULL;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--privstore") && i + 1 < argc)
             privstore = argv[++i];
+        else if (!strcmp(argv[i], "--report") && i + 1 < argc)
+            report = argv[++i];
         else if (!strcmp(argv[i], "--version") && i + 1 < argc)
             version = (uint32_t)strtoul(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--fill") && i + 1 < argc)
@@ -180,6 +204,8 @@ int main(int argc, char **argv)
             selfpage = 1;
         else if (!strcmp(argv[i], "--pubgen"))
             pubgen = 1;
+        else if (!strcmp(argv[i], "--sbuf"))
+            sbufphys = 1;
         else if (argv[i][0] == '-' && argv[i][1] == '-')
             fprintf(stderr, "unknown option %s\n", argv[i]);
         else
@@ -204,6 +230,26 @@ int main(int argc, char **argv)
         printf("selfpage va=%p pagemap=%016llx pfn=%llu phys=%08x size=%u\n",
                (void *)p, (unsigned long long)entry,
                (unsigned long long)pfn, o_addr, o_size);
+    }
+    if (sbufphys && h) {
+        /* struct QSEECom_handle: [0]=sbuf VA, [8]=sbuf len, [16]=fd,
+           [28]=mode (0x14).  The sbuf is the ION buffer the lib registered
+           with TZ; feed its physical address to add-section. */
+        void *sbufva = *(void **)h;
+        uint32_t sbufsz = *(uint32_t *)((char *)h + 8);
+        uint64_t pa = va_to_phys(sbufva);
+        uint64_t pa2 = va_to_phys((char *)sbufva + 4096);
+        printf("sbuf va=%p len=%u phys=%08llx nextpage=%08llx contig=%d\n",
+               sbufva, sbufsz, (unsigned long long)pa,
+               (unsigned long long)pa2, pa2 == pa + 4096);
+        for (int i = 0; i < 0x40; i += 4)
+            printf("  h[%02x]=%08x\n", i, *(uint32_t *)((char *)h + i));
+        if (pa && sbufsz >= 64 && sbufsz <= (16u << 20)) {
+            o_addr = (uint32_t)pa;
+            o_size = sbufsz;
+        } else {
+            printf("sbuf: implausible layout, not using\n");
+        }
     }
     if (!ncmd) {
         cmds[ncmd++] = 2005; /* validate keypair (read-only) */
@@ -259,6 +305,12 @@ int main(int argc, char **argv)
                 printf("privstore version=0x%x\n", pv);
                 memcpy(body + (cmd == 2005 ? 68 : 0), ks, sizeof(ks));
             }
+        }
+        if (report && cmd == 2002) {
+            size_t rl = strlen(report);
+            if (rl > 44)
+                rl = 44; /* report_hash[BASE64_LEN(32)+1], TA copies 44 */
+            memcpy(body + PRIV_STORE_SIZE, report, rl);
         }
         if (pubgen && cmd == 2005) {
             /* NIST P-256 generator, uncompressed point (valid curve point). */

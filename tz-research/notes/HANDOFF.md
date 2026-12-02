@@ -118,9 +118,19 @@ Full detail: `tz-research/notes/bide-auth-2026-12-02.md`.
 - Every successful call advances the TA counter without advancing the
   kernel's ctx copy: kernel BIDE ops then return 144 until reboot. Use
   disposable boots.
-- Next leads: 2000 range acceptance (ION/QSEECom buffer? TZ service init?),
-  2001 keygen with /bbpersist/bsis_priv (164 B) + /nvram/prdid/pin has TA
-  state-change risk, base64/report parser fuzz in 2002 (report_hash input).
+- 2000 add_section is CLOSED on this firmware (follow-up): status 140 in
+  0 ms for every addr/size (kernel text, anon user page, QSEECom sbuf,
+  sizes 0x40..0x1000000), so the TZ shared-buffer service object is never
+  initialised (0xce74 -> TZ op 0x1001 fails). The only kernel caller,
+  secop_kernel_module_init, is absent from vmlinux/kallsyms
+  (AVEN_44469_FIXED off). CONFIRM_KNOWN_HASH is moot.
+- New finding: 2002 `report_hash` is copied (44 B, NUL-terminated)
+  verbatim into `<kbidehash>` with no XML escaping; the TA signs it.
+  `--report '</kbidehash><x>1</x><kbidehash>'` yields a valid signed
+  report with injected XML (bounded to 44 B). No format-string handling.
+- Next: 2001 keygen (BSIS store + pin; TA state-change risk), 2005 key
+  parser fuzz, and the impact of signed-report XML injection on the BIDE
+  consumer.
 
 ## Update 2026-11-27 02:45
 
