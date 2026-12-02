@@ -57,6 +57,114 @@ keyone-blackber-bide, keyone-ghostlock-root).
 Research notes: tz-research/notes/ (ta-survey*, keymaster-legacy,
 authboot-survey, night-2026-11-26).
 
+## Update 2026-12-02: KGSL phys-write root + permissive (new capabilities)
+
+- New root path (not GhostLock): CVE-2021-1905 forged user PTEs give arbitrary
+  physical R/W; in-place cred patch (fork COPIES the cred, usage~2) makes a
+  child uid 0 with cred->security/SID preserved, and the same phys write zeroes
+  selinux_enforcing (VA offset 0x1507200; PA = offset + memstart_addr) ->
+  Permissive. memstart_addr = 0x10000000. Full CapEff=ffffffffffffffff.
+  Root shell on 127.0.0.1:4444 (connect with `toybox nc` from adb or Termux).
+  Proof: /data/local/tmp/root_proof, root_id.txt; SID stays u:r:shell:s0.
+- Repo: tools/kgsl_night.sh, tools/gen_rootscan.py, tools/restart_night.sh,
+  tools/probe_capabilities.sh, tools/probe_tee.sh, tools/find_bide_ctx.sh.
+- Constraints measured on this boot: ro.boot.flash.locked=1, verity
+  active/enforcing, bbss_wp_type=permanent, CONFIG_MODULE_SIG_FORCE=y (SHA512),
+  no CONFIG_KEXEC, DM_VERITY on. BIDE hashes keymaster/QSEECom HAL sections.
+- NEW LEAD (reopened by phys R/W): the BIDE session nonce is kernel-only, but
+  drivers/bide/bide_tz.c keeps `static struct _tz_globals ctx` holding
+  nonce_data_t {session[64], counter}; tz_call() overwrites cmd->nonce_hash
+  with SHA-512(ctx.tz.nonce). Reading ctx.tz.nonce from kernel memory lets a
+  HLOS QSEECom client send 2002 (sign) / 2005 (validate keypair) with a valid
+  nonce_hash, reaching the nonce-gated parsers without the kernel. Next:
+  resolve ctx address (vmlinux symbols / /proc/kallsyms), dump session+counter
+  through the exploit, build a QSEECom client and fuzz.
+- BlackBerry BIDE/LSM blocks exec of files under /data for the rooted shell
+  (EPERM), so commands must be piped over the root-shell socket.
+
+## Update 2026-12-02 13:10: PathTrust off + authenticated BIDE replay
+
+Full detail: `tz-research/notes/bide-auth-2026-12-02.md`.
+
+- The /data exec EPERM is **PathTrust** (`security/pathtrust/`), not SELinux:
+  `pathtrust_bprm_set_creds` blocks exec from mounts without `MNT_TRUSTED`
+  whenever `is_root(cred)` (euid 0 OR egid 0) or a banned cap is present.
+  Gate: global `int pathtrust_enforce`, VA offset **0x1508fc8**
+  (ldr at `pathtrust_bprm_set_creds+0x110`). The exploit now zeroes it from
+  the same physical window as `selinux_enforcing` (both live in PA window
+  `0x11400000`): watch for `[P] pathtrust_enforce now=0`. After that the
+  rooted shell can exec binaries from /data (arm64 probes included).
+  `securityfs` has `/sys/kernel/security/pathtrust/enforce`, but write() is
+  compiled out (CONFIG_BBSECURE_PATHTRUST_DEVELOP=n), so phys R/W is the way.
+- BIDE ctx resolved statically: `tz_call` does
+  `adrp x21, ...197c000; ldr x5,[x21,#0x8a0]`, so bide_tz.c `ctx` =
+  **0xffffffc00197c8a0**, `nonce_data_t {session[64]; counter u64}` at ctx+8,
+  counter at ctx+0x48. Candidate index 4 in the exploit's `[B]` dump.
+- Nonce replay works (`tools/bide_probe.c`, `tools/bide_nonce.py`,
+  `tools/run_bide.sh`): host computes SHA-512(session||counter_le) for
+  counters 0..63, probe tries them until the TA stops returning 144 and
+  advances on status 0. Established statuses:
+  - 2002 sign-data, zero/any bad key store -> **42** (priv-store validator),
+    but the TA still returns an XML report shell;
+  - 2002 with the genuine BIDE key store
+    `/data/data/com.blackberry.bide/files/com_blackberry_bide_pk` (116 B,
+    bide:bide, version 0x200) -> **0**: report at +4, SHA-256 at +0x404,
+    64-byte ECDSA signature at +0x424 (out struct 1124 B);
+  - 2005 validate-keypair, zero pubkey -> **31**; valid P-256 point
+    (generator) + real store -> **32** (key mismatch);
+  - 2000 add-section always **140** even for a normal user page (pagemap
+    PFN), so the TZ shared-buffer registration/hash service rejects the
+    range; 2004 -> **145**. Report `<kbidehash>` stays empty.
+- Every successful call advances the TA counter without advancing the
+  kernel's ctx copy: kernel BIDE ops then return 144 until reboot. Use
+  disposable boots.
+- 2000 add_section is CLOSED on this firmware (follow-up): status 140 in
+  0 ms for every addr/size (kernel text, anon user page, QSEECom sbuf,
+  sizes 0x40..0x1000000), so the TZ shared-buffer service object is never
+  initialised (0xce74 -> TZ op 0x1001 fails). The only kernel caller,
+  secop_kernel_module_init, is absent from vmlinux/kallsyms
+  (AVEN_44469_FIXED off). CONFIRM_KNOWN_HASH is moot.
+- New finding: 2002 `report_hash` is copied (44 B, NUL-terminated)
+  verbatim into `<kbidehash>` with no XML escaping; the TA signs it.
+  `--report '</kbidehash><x>1</x><kbidehash>'` yields a valid signed
+  report with injected XML (bounded to 44 B). No format-string handling.
+- 2005 status-guided fuzz done (116 cases; tools/fuzz_2005.py + probe
+  `--cases`): no crash/hang. Parser accepts compressed 0x02/0x03 points
+  (x-only, y reconstructed), enforces canonical x/y < p, ignores the
+  priv-store version u32, and returns 42 for bad IV/key_and_hash or
+  random stores. Lengths 250-256 reach the parser (QSEECom 64-byte align).
+- Injection impact on the consumer (app `com.blackberry.bide`, PERSISTENT)
+  assessed: it parses the HLOS `<kbide>` report with an unhardened
+  DocumentBuilder (first-match `failure/@sensor`), writes/DDT-uploads
+  `tzReport_<id>.txt` + signature, and extracts the id with a first-match
+  `<reportid>` regex (our TZ injection cannot change it). bide_xml.c
+  escapes cmdline but NOT the exe path (`procnm`/lineage) or VMA
+  `<section>` path; the report hash is SHA-256(HLOS report) and is
+  TEE-signed, so path-injected XML is still attested. Needs an incident
+  that includes the process; no XXE position. BIDE_IOCTL_INJECT_REPORT
+  (128) exists but is a stub (BID_USER_DEBUG off; ioctl -> EINVAL), so the
+  explicit inject-and-sign API is closed on this build.
+- 2001 generate-keypair verified (bide_probe --keygen): with
+  /bbpersist/bsis_priv (164 B) and /nvram/prdid/pin it returns status 0,
+  a valid P-256 PKCS#10 CSR signed by the device BSIS key (PIN-derived
+  CN) and a new encrypted key store (version 0x200). The existing BIDE
+  key still signs afterwards; only the TA session counter advances, so
+  kernel BIDE signing desyncs until reboot. CSR/store kept local and
+  deleted; never committed.
+- Keymaster vendored gatekeeper 0x1001/0x1002 probed with tools/km_probe.c
+  (details: keymaster-gatekeeper-2026-12-02.md): descriptor table at
+  +8/+0xc, +0x10/+0x14, +0x18/+0x1c mapped; ENROLL needs +0xc=0x3a
+  (password handle), VERIFY needs all four fields and the layout
+  @0x10=0x20/@0x14=0x3a/@0x18=0x60/@0x1c=0x20. Response rsp[0] is the
+  gatekeeper retry timeout when positive, else the status (-21 missing
+  fields, -29 descriptor bounds, -30 insufficient buffer/service). The
+  deep parser is gated by a real password handle + crypto handle 0x5a and
+  by stateful 30 s throttling, so blind fuzzing is not productive without
+  an enrolled lock credential.
+- Next surfaces: keymaster legacy (closed: no 0x644 blob), FPC TA (needs
+  auth context), or a different LK bug class for unlock. The BIDE TEE
+  parser route looks exhausted on this firmware.
+
 ## Update 2026-11-27 02:45
 
 - Fuse trust anchor decoded and independently verified: OEM_PK_HASH rows
