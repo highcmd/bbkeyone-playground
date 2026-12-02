@@ -144,8 +144,15 @@ Full detail: `tz-research/notes/bide-auth-2026-12-02.md`.
   that includes the process; no XXE position. BIDE_IOCTL_INJECT_REPORT
   (128) exists but is a stub (BID_USER_DEBUG off; ioctl -> EINVAL), so the
   explicit inject-and-sign API is closed on this build.
-- Next: 2001 keygen (BSIS store + pin; TA state-change risk), then other
-  TA surfaces (keymaster/fpc).
+- 2001 generate-keypair verified (bide_probe --keygen): with
+  /bbpersist/bsis_priv (164 B) and /nvram/prdid/pin it returns status 0,
+  a valid P-256 PKCS#10 CSR signed by the device BSIS key (PIN-derived
+  CN) and a new encrypted key store (version 0x200). The existing BIDE
+  key still signs afterwards; only the TA session counter advances, so
+  kernel BIDE signing desyncs until reboot. CSR/store kept local and
+  deleted; never committed.
+- Next surfaces: keymaster legacy, FPC TA, or a different LK bug class
+  for unlock. The BIDE TEE parser route looks exhausted on this firmware.
 
 ## Update 2026-11-27 02:45
 

@@ -116,6 +116,65 @@ static int send_one(struct QSEECom_handle *h, uint32_t cmd,
     return rc;
 }
 
+/* 2001 generate-keypair.  Input: cmd, nonce_hash[64], pin[16],
+ * bsis_priv_key_store[164] = 248.  Output: status, pkcs10[1024],
+ * pkcs10_size @0x404, new priv_key_store @0x408 (1148).
+ * The BSIS store and PIN are read on-device (root); they never leave it. */
+static int run_keygen(struct QSEECom_handle *h, const char *bsis, const char *pin,
+                      int nhash, const char *outpath)
+{
+    uint8_t ks[164];
+    uint32_t pv = 0;
+    int bf = open(bsis, O_RDONLY);
+    if (bf < 0) { perror(bsis); return 1; }
+    ssize_t bn = read(bf, ks, sizeof(ks));
+    close(bf);
+    int pf = open(pin, O_RDONLY);
+    if (pf < 0) { perror(pin); return 1; }
+    ssize_t pn = read(pf, &pv, sizeof(pv));
+    close(pf);
+    if (bn != (ssize_t)sizeof(ks) || pn != (ssize_t)sizeof(pv)) {
+        printf("bsis=%zd pin=%zd (want 164/4)\n", bn, pn);
+        return 1;
+    }
+
+    char pinstr[16];
+    memset(pinstr, 0, sizeof(pinstr));
+    snprintf(pinstr, sizeof(pinstr), "%X", pv);
+
+    uint8_t body[SBUF_SIZE];
+    memset(body, 0, sizeof(body));
+    memcpy(body, pinstr, strlen(pinstr));
+    memcpy(body + 16, ks, sizeof(ks));
+    printf("keygen: pin formatted, bsis ok\n");
+
+    uint8_t rsp[SBUF_SIZE];
+    for (int idx = 0; idx < nhash; idx++) {
+        int rc = send_one(h, 2001, idx, body, 16 + sizeof(ks), rsp, 1148);
+        if (rc != 0) { printf("keygen transport rc=%d\n", rc); return 1; }
+        uint32_t st = *(uint32_t *)rsp;
+        if (st == TZ_BIDE_NONCE_HASH_MISMATCH)
+            continue;
+        uint32_t p10sz, storever;
+        memcpy(&p10sz, rsp + 0x404, 4);
+        memcpy(&storever, rsp + 0x408, 4);
+        printf("keygen status=%u pkcs10_size=%u store_version=0x%x\n",
+               st, p10sz, storever);
+        if (st == 0) {
+            int of = open(outpath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+            if (of >= 0) {
+                ssize_t z = write(of, rsp, 1148);
+                (void)z;
+                close(of);
+                printf("wrote %s (0600)\n", outpath);
+            }
+        }
+        return 0;
+    }
+    printf("keygen: no counter matched\n");
+    return 1;
+}
+
 /* Case-file fuzz mode for 2005.  Record: u32 in_len, u8 pub[65], u8 pad[3],
  * u8 priv_store[116] (188 bytes).  in_len 0 means the well-formed 252. */
 static int run_cases(struct QSEECom_handle *h, const char *path, int nhash)
@@ -239,8 +298,9 @@ int main(int argc, char **argv)
     uint32_t version = 0xffffffffu;
     int fill = -1;
     uint32_t o_addr = 0, o_size = 0, o_flags = 0;
-    int selfpage = 0, pubgen = 0, sbufphys = 0;
+    int selfpage = 0, pubgen = 0, sbufphys = 0, keygen = 0;
     const char *privstore = NULL, *report = NULL, *cases = NULL;
+    const char *bsis = NULL, *pinpath = NULL, *keyout = NULL;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--privstore") && i + 1 < argc)
             privstore = argv[++i];
@@ -248,6 +308,14 @@ int main(int argc, char **argv)
             report = argv[++i];
         else if (!strcmp(argv[i], "--cases") && i + 1 < argc)
             cases = argv[++i];
+        else if (!strcmp(argv[i], "--keygen"))
+            keygen = 1;
+        else if (!strcmp(argv[i], "--bsis") && i + 1 < argc)
+            bsis = argv[++i];
+        else if (!strcmp(argv[i], "--pin") && i + 1 < argc)
+            pinpath = argv[++i];
+        else if (!strcmp(argv[i], "--keyout") && i + 1 < argc)
+            keyout = argv[++i];
         else if (!strcmp(argv[i], "--version") && i + 1 < argc)
             version = (uint32_t)strtoul(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--fill") && i + 1 < argc)
@@ -308,6 +376,14 @@ int main(int argc, char **argv)
         } else {
             printf("sbuf: implausible layout, not using\n");
         }
+    }
+    if (keygen) {
+        if (!bsis || !pinpath) {
+            printf("keygen needs --bsis PATH --pin PATH\n");
+            return 2;
+        }
+        return run_keygen(h, bsis, pinpath, nhash,
+                          keyout ? keyout : "/data/local/tmp/keygen_out.bin");
     }
     if (cases)
         return run_cases(h, cases, nhash);
