@@ -54,5 +54,17 @@
 
 ## Log
 - 2026-12-02: workspace created; ARM mode established. Lead 1 closed
-  (exact fit). Lead 2 confirmed (scratch separate). Next: flash-path
-  arithmetic/dispatch review, scripted and output to files.
+  (exact fit). Lead 2 confirmed (scratch separate).
+- 2026-12-02: `download:` size limit is an **unsigned** compare
+  (`cmp download_max,size; bcs` at 0x8f631b24) — 0xFFFFFFFF is rejected;
+  download_size is zeroed first (0x8f7c9c9c). No signed bypass.
+- 2026-12-02: `cmd_flash` prologue (0x8f6304ac) uses a 0xc4 frame and the
+  bounded copy helper 0x8f67da00; no unbounded partition-name copy seen.
+- Next: **GPT path**. `parse_gpt_header` mul wrap at 0x8f606de0
+  (count*entry_size, read), GPT strings at 0x8f6d238c+, "GPT: FAILED to
+  write the partition entry array" at 0x8f6d255c, partition_parser.c at
+  0x8f6d2608. Hypothesis: a host-flashed GPT (type-1 `flash:`) with
+  attacker partition start/size drives later flash/erase block addresses
+  => pre-auth GPT-driven eMMC write (not necessarily unlock, but a real
+  LK write primitive). Dump 0x8f606c00-0x8f607200 next, then find the
+  write path and whether the flashed GPT is re-parsed.
