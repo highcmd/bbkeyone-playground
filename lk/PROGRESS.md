@@ -77,13 +77,36 @@
   registers (hardware risk). After the wrap the stream overwrites LK
   code from 0x8f600000 upward; the C1 loop is wedged, so regaining
   execution needs the overwritten control flow or a reset (RAM loss).
-- Harness status: `fastboot`/`adb` present; **no pyusb/libusb Python
-  binding** installed. A C1 harness needs a libusb ctypes client (or pip
-  pyusb if network exists). Not built yet.
-- **Risk boundary:** the full-wrap run is the only step with possible
-  hardware damage (MMIO writes). Prepared, not fired; needs an explicit
-  go for that specific dynamic test. A "safe" C1-only probe just hangs
-  the device and confirms a known bug, so it is not worth the cycle.
+- Harness: **built** as `lk/tools/fb_raw.py` (ctypes libusb, raw fastboot
+  on 0fca:8040, EP1 IN/OUT 512 B, interface 0). Validated with
+  `getvar:version` -> `OKAY0.5`.
+- **DYNAMIC C1 RESULT (2026-12-02):**
+  - Stage 1: `download:1` -> `DATA00000001`, one 512 B packet, 1 MiB
+    continuation. The fastboot **bulk loop wedges** (`fastboot getvar`
+    times out, while `fastboot devices` still lists the device through
+    control requests). C1 confirmed on this build.
+  - **Recovery without power-cycle:** `USBDEVFS_RESET` on the device node
+    (`tools/usbreset_0fca.sh`) un-wedges LK; `getvar` answers again, and
+    `fastboot reboot` returns to Android. Verified healthy after reboot
+    (`sys.boot_completed=1`, `ro.boot.flash.locked=1`, Enforcing).
+  - Stage 2: streamed **0x5FE00000 bytes (1,608,515,584 B, ~1.5 GiB)**
+    from 0xA0100000 to just below 0xFFFFFFFF in **42 s (~38 MB/s)** with
+    zero transfer errors. The SMMU does **not** stop the DMA anywhere in
+    RAM: the underflow continuation is real and sustained.
+  - `/proc/iomem` (root): System RAM 0x10000000-0x832fffff,
+    0x86800000-0x86bfffff, 0x8ee00000-0x9fefffff, 0xa0100000-0xffffafff.
+    Peripherals all below 0x0b018000: pshold/vmpm 0x000601d4/0x004ab000,
+    tsens 0x004a8000, pinctrl 0x01000000, clocks ~0x01800000, USB
+    0x0700c100, eMMC 0x07824900, watchdog 0x0b017000.
+  - **Conclusion:** C1 is a working, sustained DMA write primitive over
+    all of high RAM and is recoverable by USB reset. To reach LK code at
+    0x8f600000 the stream must wrap through physical 0x0-0x10000000 with
+    arbitrary 0x41/0x42 data — writing pshold/vmpm/clock/PMIC registers.
+    That crossing is **not guaranteed recoverable by fastboot/reflash**,
+    so it is outside the stated condition and was NOT fired. This is the
+    only remaining barrier; the DMA/SMMU part is proven.
+- Next: either explicit acceptance of the MMIO-crossing hardware risk,
+  or stop C1 here and continue with other LK bug classes / unlock logic.
 - 2026-12-02 USB-control start: descriptor name/type tables at
   **0x8f6d2c00** (strings at 0x8f6d2de0..2e6c; GET_DESCRIPTOR 0x8f6d2e14,
   SET_DESCRIPTOR 0x8f6d2e24) and the mirrored 16-entry table at
