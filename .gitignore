@@ -1,0 +1,53 @@
+# ---- device data: private / personal / proprietary ----
+backup/
+pull/
+work/
+firmware/
+autoloader*/
+ABG366.7z
+
+# ---- large proprietary blobs (firmware, images, partitions) ----
+*.img
+*.bin
+*.mbn
+*.elf
+*.apk
+*.7z
+*.zip
+*.tar.xz
+*.tgz
+twrp-*.img
+
+# ---- signing material / certificates ----
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+
+# ---- third-party SDKs and vendored source trees ----
+tools/ndk/
+tools/ndk-*.zip
+tools/buildtools/
+tools/aarch64-musl.tgz
+tools/pylibs/
+tools/tcl-fw/
+tools/vmlinux-to-elf/
+tools/rizin*
+kernel/
+
+# ---- build artifacts / logs ----
+tools/kgsl-a64-night
+tools/kgsl-a64-rootscan
+*.o
+*.a
+*.so
+*.log
+__pycache__/
+
+# ---- nested third-party / separate git repos (keep as their own clones) ----
+vmlinux-to-elf/
+exploits/gonvar/
+exploits/root-key1/
+exploits/cve2215/cve-2019-2215-3.18/
+tools/aarch64-linux-musl-cross/

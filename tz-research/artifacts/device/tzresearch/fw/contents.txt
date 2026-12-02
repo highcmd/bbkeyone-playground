@@ -1,0 +1,6 @@
+build_id:ABT975
+ADSP_QC_Release:ADSP.8953.2.8.4-00022-00000-1
+MP_QC_Release:MPSS.TA.2.3.c1-00723-8953_GEN_PACK-1.190315.2.194566.1
+RadioBoardType:radio
+RadioVariant:qc8953-2.3
+RadioBuildDate:1553785361
