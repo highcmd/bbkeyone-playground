@@ -151,8 +151,19 @@ Full detail: `tz-research/notes/bide-auth-2026-12-02.md`.
   key still signs afterwards; only the TA session counter advances, so
   kernel BIDE signing desyncs until reboot. CSR/store kept local and
   deleted; never committed.
-- Next surfaces: keymaster legacy, FPC TA, or a different LK bug class
-  for unlock. The BIDE TEE parser route looks exhausted on this firmware.
+- Keymaster vendored gatekeeper 0x1001/0x1002 probed with tools/km_probe.c
+  (details: keymaster-gatekeeper-2026-12-02.md): descriptor table at
+  +8/+0xc, +0x10/+0x14, +0x18/+0x1c mapped; ENROLL needs +0xc=0x3a
+  (password handle), VERIFY needs all four fields and the layout
+  @0x10=0x20/@0x14=0x3a/@0x18=0x60/@0x1c=0x20. Response rsp[0] is the
+  gatekeeper retry timeout when positive, else the status (-21 missing
+  fields, -29 descriptor bounds, -30 insufficient buffer/service). The
+  deep parser is gated by a real password handle + crypto handle 0x5a and
+  by stateful 30 s throttling, so blind fuzzing is not productive without
+  an enrolled lock credential.
+- Next surfaces: keymaster legacy (closed: no 0x644 blob), FPC TA (needs
+  auth context), or a different LK bug class for unlock. The BIDE TEE
+  parser route looks exhausted on this firmware.
 
 ## Update 2026-11-27 02:45
 
