@@ -179,6 +179,36 @@ Next for this surface: identify the receive read length/buffer
 (0x8f7cbd48 callback and its caller), test message types/fields, and
 check the IN/transmit pad accounting for a possible LK RAM over-read
 (info leak) rather than a write.
+
+### AuthBoot transport architecture (mapped 2026-12-02)
+
+- Thread **`bbauthtoold`** = `0x8f63b4e0` (registered at 0x8f63b9b4 via
+  0x8f63bec4; state struct at sp+0x238, 0x760 bytes; stack frame 0x9a0).
+- Loop: `msg = 0x8f63bb0c()` pops from a 16-slot pointer ring at
+  **0x8f7cb8bc** (head index **0x8f7cb8c0**); getter calls
+  0x8f63c26c/0x8f63c20c. If msg != 0:
+  - `[msg]` must be cookie 0xbba78701 (else log 0x8f6e185c, free, loop);
+  - dispatch on `[msg+4]` (message type):
+    - 0x1014 -> 0x8f63b6ac
+    - 0x2000 -> 0x8f63b72c (device-info request; what our replay hit)
+    - 0x2003 -> 0x8f63b6c0
+    - 0x2005 -> 0x8f63cbc0 (message passed with the state struct)
+    - (0x2003+2) -> 0x8f63b6c0 path
+- Send path: auth code calls the slot-B callback **0x8f7cbd48**
+  (registered 0x8f63b9d4 -> 0x8f63af5c) through wrapper 0x8f63c310.
+  0x8f63af5c rejects len <= 7 ("Invalid sock message size" 0x8f6e1528),
+  malloc(len), memcpy, then 0x8f63ba40 (queue/USB write).
+- The receive **producer** (USB EP2 read -> allocate -> enqueue into
+  0x8f7cb8bc) is still not located; that is where the C1 read
+  length/buffer and any host-length copy bugs live.
+
+New next step: fuzz the type handlers with host-controlled payloads.
+The interesting parsers are 0x2000 (device-info request, 0x8f63b72c),
+0x2005 (password response, 0x8f63cbc0 / "Invalid password response
+size" 0x8f6e1210), and 0x1014. Look for a length field copied into a
+fixed stack/heap buffer (a direct LK write below the wrap, no C1).
+Our socket harness can send arbitrary 8..528-byte messages pre-auth;
+USB reset recovers a wedge.
 - 2026-12-02 USB-control start: descriptor name/type tables at
   **0x8f6d2c00** (strings at 0x8f6d2de0..2e6c; GET_DESCRIPTOR 0x8f6d2e14,
   SET_DESCRIPTOR 0x8f6d2e24) and the mirrored 16-entry table at
