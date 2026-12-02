@@ -128,9 +128,14 @@ Full detail: `tz-research/notes/bide-auth-2026-12-02.md`.
   verbatim into `<kbidehash>` with no XML escaping; the TA signs it.
   `--report '</kbidehash><x>1</x><kbidehash>'` yields a valid signed
   report with injected XML (bounded to 44 B). No format-string handling.
-- Next: 2001 keygen (BSIS store + pin; TA state-change risk), 2005 key
-  parser fuzz, and the impact of signed-report XML injection on the BIDE
-  consumer.
+- 2005 status-guided fuzz done (116 cases; tools/fuzz_2005.py + probe
+  `--cases`): no crash/hang. Parser accepts compressed 0x02/0x03 points
+  (x-only, y reconstructed), enforces canonical x/y < p, ignores the
+  priv-store version u32, and returns 42 for bad IV/key_and_hash or
+  random stores. Lengths 250-256 reach the parser (QSEECom 64-byte align).
+- Next: 2001 keygen (BSIS store + pin; TA state-change risk), the impact
+  of signed-report XML injection on the BIDE consumer, or other TA
+  surfaces (keymaster/fpc).
 
 ## Update 2026-11-27 02:45
 

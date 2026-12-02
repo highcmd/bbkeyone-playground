@@ -116,6 +116,62 @@ static int send_one(struct QSEECom_handle *h, uint32_t cmd,
     return rc;
 }
 
+/* Case-file fuzz mode for 2005.  Record: u32 in_len, u8 pub[65], u8 pad[3],
+ * u8 priv_store[116] (188 bytes).  in_len 0 means the well-formed 252. */
+static int run_cases(struct QSEECom_handle *h, const char *path, int nhash)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) { perror(path); return 1; }
+    uint8_t rec[188];
+    int ci = 0, idx = 0;
+    while (fread(rec, 1, sizeof(rec), f) == sizeof(rec)) {
+        uint32_t in_len;
+        memcpy(&in_len, rec, 4);
+        const uint8_t *pub = rec + 4;
+        const uint8_t *pad = rec + 4 + 65;
+        const uint8_t *ks = rec + 4 + 68;
+        uint32_t ksver;
+        memcpy(&ksver, ks, 4);
+
+        uint8_t body[SBUF_SIZE];
+        memset(body, 0, sizeof(body));
+        memcpy(body, pub, 65);
+        memcpy(body + 65, pad, 3);
+        memcpy(body + 68, ks, 116);
+        uint32_t body_len = 184;
+        uint32_t total = in_len ? in_len : 252;
+        if (total < 68) total = 68;
+        if (total > 68 + body_len) total = 68 + body_len;
+        body_len = total - 68;
+
+        for (;;) {
+            if (idx >= nhash) {
+                printf("case %d: no counter left\n", ci);
+                fclose(f);
+                return 1;
+            }
+            uint8_t rsp[SBUF_SIZE];
+            int rc = send_one(h, 2005, idx, body, body_len, rsp, 16);
+            if (rc != 0) {
+                printf("case %d: transport rc=%d, stopping\n", ci, rc);
+                fclose(f);
+                return 1;
+            }
+            uint32_t st = *(uint32_t *)rsp;
+            if (st == TZ_BIDE_NONCE_HASH_MISMATCH) { idx++; continue; }
+            printf("case %d len=%u pub0=%02x ksver=%08x status=%u\n",
+                   ci, total, pub[0], ksver, st);
+            fflush(NULL);
+            if (st == 0) idx++;
+            break;
+        }
+        ci++;
+    }
+    printf("cases: %d tested\n", ci);
+    fclose(f);
+    return 0;
+}
+
 /* Try hashes from *idx upward until the TA stops answering 144 (nonce
  * mismatch).  On a 144 we advance; on any other status we stop.  Successful
  * calls (status 0) advance the counter; an error after a matched nonce may
@@ -184,12 +240,14 @@ int main(int argc, char **argv)
     int fill = -1;
     uint32_t o_addr = 0, o_size = 0, o_flags = 0;
     int selfpage = 0, pubgen = 0, sbufphys = 0;
-    const char *privstore = NULL, *report = NULL;
+    const char *privstore = NULL, *report = NULL, *cases = NULL;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--privstore") && i + 1 < argc)
             privstore = argv[++i];
         else if (!strcmp(argv[i], "--report") && i + 1 < argc)
             report = argv[++i];
+        else if (!strcmp(argv[i], "--cases") && i + 1 < argc)
+            cases = argv[++i];
         else if (!strcmp(argv[i], "--version") && i + 1 < argc)
             version = (uint32_t)strtoul(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--fill") && i + 1 < argc)
@@ -251,6 +309,8 @@ int main(int argc, char **argv)
             printf("sbuf: implausible layout, not using\n");
         }
     }
+    if (cases)
+        return run_cases(h, cases, nhash);
     if (!ncmd) {
         cmds[ncmd++] = 2005; /* validate keypair (read-only) */
         cmds[ncmd++] = 2002; /* sign data */
