@@ -133,9 +133,19 @@ Full detail: `tz-research/notes/bide-auth-2026-12-02.md`.
   (x-only, y reconstructed), enforces canonical x/y < p, ignores the
   priv-store version u32, and returns 42 for bad IV/key_and_hash or
   random stores. Lengths 250-256 reach the parser (QSEECom 64-byte align).
-- Next: 2001 keygen (BSIS store + pin; TA state-change risk), the impact
-  of signed-report XML injection on the BIDE consumer, or other TA
-  surfaces (keymaster/fpc).
+- Injection impact on the consumer (app `com.blackberry.bide`, PERSISTENT)
+  assessed: it parses the HLOS `<kbide>` report with an unhardened
+  DocumentBuilder (first-match `failure/@sensor`), writes/DDT-uploads
+  `tzReport_<id>.txt` + signature, and extracts the id with a first-match
+  `<reportid>` regex (our TZ injection cannot change it). bide_xml.c
+  escapes cmdline but NOT the exe path (`procnm`/lineage) or VMA
+  `<section>` path; the report hash is SHA-256(HLOS report) and is
+  TEE-signed, so path-injected XML is still attested. Needs an incident
+  that includes the process; no XXE position. BIDE_IOCTL_INJECT_REPORT
+  (128) exists but is a stub (BID_USER_DEBUG off; ioctl -> EINVAL), so the
+  explicit inject-and-sign API is closed on this build.
+- Next: 2001 keygen (BSIS store + pin; TA state-change risk), then other
+  TA surfaces (keymaster/fpc).
 
 ## Update 2026-11-27 02:45
 
