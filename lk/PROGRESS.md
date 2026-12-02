@@ -60,11 +60,27 @@
   download_size is zeroed first (0x8f7c9c9c). No signed bypass.
 - 2026-12-02: `cmd_flash` prologue (0x8f6304ac) uses a 0xc4 frame and the
   bounded copy helper 0x8f67da00; no unbounded partition-name copy seen.
-- Next: **GPT path**. `parse_gpt_header` mul wrap at 0x8f606de0
-  (count*entry_size, read), GPT strings at 0x8f6d238c+, "GPT: FAILED to
-  write the partition entry array" at 0x8f6d255c, partition_parser.c at
-  0x8f6d2608. Hypothesis: a host-flashed GPT (type-1 `flash:`) with
-  attacker partition start/size drives later flash/erase block addresses
-  => pre-auth GPT-driven eMMC write (not necessarily unlock, but a real
-  LK write primitive). Dump 0x8f606c00-0x8f607200 next, then find the
-  write path and whether the flashed GPT is re-parsed.
+- 2026-12-02: **GPT path closed as not-the-goal.** `parse_gpt_header`
+  computes `count*entry_size` (0x8f606de0, 32-bit mul) and uses it for a
+  buffer size (min 0x4000); the flash helper 0x8f62d700 does 64-bit
+  `adds/adc subs/sbc` and passes a partition-derived block to
+  `mmc_write` 0x8f610710. Even a host-replaced GPT (type-1 flash) yields
+  only eMMC block writes; it cannot touch LK RAM, and boot/AVB state is
+  not in the GPT. Requires a reboot to re-parse, too.
+- **Only remaining route to LK RAM: C1 wrap.** Math: DMA starts at
+  0xA0100000 and advances by 16 MiB reads. To reach LK at 0x8f600000:
+  0xFFFFFFFF-0xA0100000 = 0x5FEFFFFF (1,610,612,735 B), then 0x8F600000
+  (2,405,580,800 B) => 4,016,193,535 B = **3.74 GiB**. At USB2 HS
+  (~40 MiB/s) ~96 s; at USB3 SS (~400 MiB/s) ~10 s.
+  The stream must pass the 0x0-0x80000000 MMIO hole (2 GiB) with host
+  data: IOMMU may abort (safe), or the DWC may write peripheral/PMIC
+  registers (hardware risk). After the wrap the stream overwrites LK
+  code from 0x8f600000 upward; the C1 loop is wedged, so regaining
+  execution needs the overwritten control flow or a reset (RAM loss).
+- Harness status: `fastboot`/`adb` present; **no pyusb/libusb Python
+  binding** installed. A C1 harness needs a libusb ctypes client (or pip
+  pyusb if network exists). Not built yet.
+- **Risk boundary:** the full-wrap run is the only step with possible
+  hardware damage (MMIO writes). Prepared, not fired; needs an explicit
+  go for that specific dynamic test. A "safe" C1-only probe just hangs
+  the device and confirms a known bug, so it is not worth the cycle.
