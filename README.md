@@ -10,7 +10,8 @@ Everything here is tested on the owner's own, disposable device.
 |---|---|
 | Bootloader unlock | **Blocked by design.** Fused production BlackBerry trust anchor (verified), AuthBoot with `AUTH_EN`, RTAS token server required. See `tz-research/`. |
 | Transient root (GhostLock) | Worked: `uid 0` with `CapEff=0`, per boot, no persistence. Archived in `exploits/root-key1/`. |
-| Root via kernel bug (KGSL) | **Works (confirmed 2026-12-02), per boot.** CVE-2021-1905 gives arbitrary physical R/W; the in-place `cred` patch makes the targeted child `uid 0` with the shell SID preserved. |
+| Root via kernel bug (KGSL) | **Works (confirmed 2026-12-02), per boot.** CVE-2021-1905 gives arbitrary physical R/W; the in-place `cred` patch makes the targeted child `uid 0` with the shell SID preserved. The same primitive zeroes `selinux_enforcing` (Permissive) and `pathtrust_enforce` (root may exec from `/data`). |
+| Authenticated BIDE replay | **Works (confirmed 2026-12-02), per boot.** The TEE session nonce is read from the kernel `bide_tz` ctx and replayed from a userspace QSEECom client: `2002` with the device BIDE key store returns status 0 with a TEE report hash and ECDSA signature. |
 | Demo / proof | Rooted process writes `/sdcard/root_id.txt` and (best effort) serves a root shell on `127.0.0.1:4444`. |
 
 ## Device profile
@@ -79,6 +80,30 @@ Demo artifacts produced by a rooted child (best effort):
   From Termux: `pkg install netcat-openbsd`, then `nc 127.0.0.1 4444` and `id`.
   Note: a normal root-checker app will still report "no root" — there is no
   system-wide `su`, only one transiently rooted process.
+
+## BIDE nonce replay (authenticated TEE channel)
+
+The blackber TA gates its BIDE commands on SHA-512 over a TZ-issued session
+nonce that normally lives only in the kernel driver. The exploit reads
+`ctx.tz.nonce` (`bide_tz.c` ctx = `0xffffffc00197c8a0`, nonce at +8) through
+the KGSL physical R/W; `tools/bide_nonce.py` turns it into a per-counter hash
+table. `tools/bide_probe.c` (aarch64, links the vendor `libQSEEComAPI`) starts
+`blackber` from HLOS, walks the table past status `144` (nonce mismatch) and
+sends BIDE commands:
+
+- `2002` sign-data with the device key store
+  `/data/data/com.blackberry.bide/files/com_blackberry_bide_pk` (116 B) ->
+  status 0, XML report (+4), SHA-256 report hash (+0x404), 64-byte ECDSA
+  signature (+0x424).
+- `2005` validate-keypair -> `31` for a non-point public key, `32` for a valid
+  P-256 point that does not match the store.
+- `2000` add-section -> `140` even for a normal user page (TZ shared-buffer
+  registration rejected); `2004` -> `145`.
+
+Run it after the exploit parks (`[P] pathtrust_enforce now=0`):
+`bash tools/run_bide.sh`. A successful call advances the TA counter without
+advancing the kernel's copy, so kernel BIDE operations return `144` until the
+next reboot.
 
 ## Build & run
 
