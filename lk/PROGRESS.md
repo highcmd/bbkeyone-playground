@@ -560,3 +560,31 @@ Static analysis corrected the earlier lead (tz-survey/night notes):
   post-verify window, not a caller-ION race. Follow-up static work:
   listener identity/registration uniqueness (__qseecom_is_svc_unique),
   0x865a156c gates, and CREATE_KEY reachability. No device action.
+
+## P1 listener/trigger analysis (keystore double-fetch)
+
+- The 0x202 request of 0x865a0f08 targets listener **SSD_SERVICE
+  0x3000** (qseecom.c:101, special-cased at :1826-1850). The buffer is
+  a registered BUF_RW entry in table 0x86615d28 (id/base/size/owner/
+  state), filled by the NS listener; 0x86580664 reports
+  QSEOS_RESULT_INCOMPLETE with resp_type 0xEE02/data 0x3000.
+- qseecom_register_listener has no UID check, only
+  __qseecom_is_svc_unique; qseecomd normally owns 0x3000, so a second
+  registration gets -EBUSY until qseecomd is killed and releases it.
+  In the GhostLock root + permissive window a uid-0 process can own
+  the buffer the loader verifies and copies from. Ownership is
+  surmountable, not the blocker.
+- Trigger: QSEECOM_IOCTL_CREATE_KEY_REQ 0xC0549711 (no UID check) ->
+  qseecom_create_key -> QSEOS_GENERATE_KEY 0x11 -> SMC 0x32000501 ->
+  0x8658273c -> 0x865a156c -> 0x865a0f08. SET/UPDATE key ops are more
+  callers.
+- Real gate: one-shot flag at 0x866176b0+0x18. Success sets it and
+  nothing clears it in-boot (keymaster unload is refused). Failure
+  clears it (0x8659ddec) so retries are possible; an SSD-only failure
+  leaves the SSD context flag 0x866177a0+... = 1, so later attempts
+  skip SSD verification and race only the QSEE_Dynamic verify.
+- Decisive unknown: does normal boot (vold/keymaster/FBE) consume the
+  one-shot? Static boot-artifact analysis is running. If consumed,
+  the post-boot race is dead and only a pre-unlock/boot window is
+  conceivable; if not, listener takeover + verify->copy race is
+  realistic.
