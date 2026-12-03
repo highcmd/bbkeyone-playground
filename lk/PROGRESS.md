@@ -731,3 +731,15 @@ bypass was found. Root remains per-boot (KGSL/GhostLock). Remaining
 theoretical avenues: a genuine TEE code-exec bug in a parsed surface not
 yet fuzzed, a pre-unlock/early-boot compromise, or vendor-signed
 artifacts (RTAS response / EDL Firehose) that are not available.
+- 2026-12-03 (TA campaign close): fpctzapp is robust on every reachable
+  input: 22 real frames matched/identified, 120 seeded mutations with
+  inject+identify/qualify all rc/st=0, no TA crash or alert. Static:
+  unwrap (0x5f94) checks size+0x34<=len and AEAD tag before the DB parse.
+- 2026-12-03 (meta recheck): cmd_flash_meta_img writes only device+0x60
+  and +0xa0 (64-B strlcpy of "-"+image+8); device+0xe0 bootmode stays 1.
+  The confirmed H10 0x203 write cannot set FACTORY_MODE. RPMB 2012 still
+  needs an LK memory-write primitive (or TEE code exec).
+- Next: static hunt for an LK write primitive in the type-1-reachable
+  parsers (sparse chunk math, download->flash state, erase ranges) and
+  the USB control path; then a fastboot sparse fuzz campaign on `cache`
+  (fastboot CLI present; type-1 works without the password per H10).
