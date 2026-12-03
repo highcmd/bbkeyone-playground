@@ -3129,7 +3129,7 @@ static void fpc_multitouch_probe(FILE *o)
         uint32_t bst = ((uint32_t *)buf)[2];
         snprintf(ln, sizeof(ln), "== fmt begin rc=%d st=%08x\n", rb, bst);
         fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 30; i++) {
             uint8_t img[0x2a00];
             fpc_mk_raster(1 + (i % 3), img); /* hbar/vbar/diag */
             int ri = fpc_send_pkt(h, base, buf, fdq.fd, 6, 4, 0x2a00, img, 0x2a00);
