@@ -588,3 +588,26 @@ Static analysis corrected the earlier lead (tz-survey/night notes):
   the post-boot race is dead and only a pre-unlock/boot window is
   conceivable; if not, listener takeover + verify->copy race is
   realistic.
+
+## P2 offline: keymaster/lksecapp have no write primitive
+
+- keymaster 0x10c EXPORT: size is validated only against cmd_len; there
+  is no size>=0x120 check. The handler copies 0x120 bytes into a
+  0x1000-capacity ctx (bounded) and feeds `size-0x120` (underflowed to
+  ~4 GiB) to an HMAC update. The attacker length is a READ length only;
+  destinations are capped. Same pattern in 0x109, 0x10d (gated),
+  0x10f, 0x10001-5 (SOTER fails earlier). Effect: -33 or TA death,
+  no write.
+- 0x108/0x10f/0x111/0x112 use a 12-byte tag/value format with
+  thorough overflow/bounds checks; blob lengths only reach bounded
+  copies (capacity arguments, `cap-offset` after subs).
+- lksecapp cmd 0/3: pre-dispatch qsee_fuse_read(1) returns -9 on this
+  retail unit (LK end milestone), before dispatch. Without the gate,
+  len has no upper clamp/alignment, but the stor transfer is a fixed
+  8 sectors (4 KiB) at sector 0 to lk%d; len only affects shared-buffer
+  register/prepare (likely -4/-5 or DoS). No arbitrary/oversized write.
+- Concrete layouts recorded by the agent for later DoS confirmation
+  only: 0x109 size=1 (pass-27, h109_on) and 0x10c size=1 (h10c_on).
+- Consequence: P2 is not a code-exec path. P1 (keystore double-fetch,
+  pending boot-flag analysis) and P4 (TA trust policy / SecTools test
+  chain) remain.
