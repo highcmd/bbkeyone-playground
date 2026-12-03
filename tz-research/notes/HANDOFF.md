@@ -186,3 +186,25 @@ Full detail: `tz-research/notes/bide-auth-2026-12-02.md`.
   (mapped to at least one page past the sbuf; page-crossing fault at
   K=0x80000000/M=0x20 is a DoS), but the imported material is TA-wrapped
   and never returned (A/B differential: payload opaque, export -32).
+
+## Update 2026-12-03 (offline audit complete; TA fuzz project starts)
+
+- Full four-path audit: `tz-research/notes/offline-audit-2026-12-03.md`.
+  Summary: P3 RTAS has no signing oracle (0x2004 is ECIES to the vendor
+  server; replay only with a captured, legitimately signed response),
+  P2 keymaster/lksecapp have no write primitive (0x120 underflow is a
+  read; lksecapp is fuse-gated), P1 keystore double-fetch is real but
+  vold consumes its one-shot at every FDE/ICE unlock before any root
+  window, and P4 TA trust is anchored strictly to the fused BlackBerry
+  root (BB Root CA; self-signed custom TA rejected; DEBUG=2 is
+  production-valid). No reachable unlock or persistent boot bypass with
+  current primitives; root remains per-boot.
+- Next project: `tz-research/notes/ta-fuzz-plan-2026-12-03.md`.
+  Target order: fpctzapp (transport known, needs a real fingerprint
+  enrollment for the deep parsers), then goodixfp/securemm/mdtp/
+  isdbtmm/alipay/mba triage, then deeper keymaster. Generic fuzzer to
+  be built from `tools/qsee_client.c`; liveness oracle and one-shot
+  campaigns; destructive IDs blacklisted.
+- Persistent lever if a TEE write/code-exec is found: RPMB record 2012
+  FACTORY_MODE (set_bootmode(0,0)); owner-approval-gated.
+- Device state: left in fastboot; no eMMC/fuse writes were made.
