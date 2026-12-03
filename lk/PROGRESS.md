@@ -636,3 +636,35 @@ Static analysis corrected the earlier lead (tz-survey/night notes):
   root and check that qseecomd's 0x3000 listener gets no 0x202. Static
   evidence already makes this expected.
 - Remaining offline lead: P4 (TA trust anchor / SecTools test chain).
+
+## P4 offline: TA trust anchor looks permissive (inferred)
+
+- apps_root_cert_index/msa_root_cert_index come from config
+  (0x8658e400); 0x86592480 rejects >=0x10, applies a nibble transform
+  and cross-checks QFPROM 0xA0140/0xA0148 via service-5 op 6. Index 0
+  skips the fuse check (cbz at 0x8659252c / 0x865925b0) and is device
+  policy, not image-selectable.
+- RoT policy parser 0x86570768 reads use_root_of_trust_only,
+  sec_app_roots_of_trust, root_of_trust; the devcfg image does not
+  contain these keys, so they default on this unit.
+- Two baked-in RSA-2048 keys at 0x86601528/0x86601628 (trusted-CA check
+  0x8659862c -> RSA VerifySignature 0x8659c2d8). None of the 27
+  embedded certs verifies against them, and the hardcoded digests at
+  0x865f7665/0x865f7685 do not match any shipped cert either.
+- Every shipped TA/TZ image carries its own self-signed root and loads
+  on this retail unit. Together with the absent RoT policy keys this
+  suggests the effective anchor is the image-embedded self-signed root
+  (index 0 / permissive), so a fresh self-signed RSA-2048 chain with
+  the required OU fields might be accepted. INFERRED, not executed.
+- DEBUG=2 is parsed with no range check and no auth comparison was
+  found; the 0x8659e934 gate reads QFPROM 0x0A000B00C bits, not DEBUG.
+- 0x8659d8a0 is a name-keyed HMAC record verifier (Keystore Entry
+  Encryption Key / Key Entry Auth Key), bounds are sound; the RSA
+  PKCS#1 verifier is 0x8659c2d8. No memory-safety bypass found there.
+- The 0x865a0f08 verify->copy double fetch is reconfirmed (verify at
+  0x865a1110/0x865a11bc, memcpy at 0x8659de04 from the same NS
+  buffer), but P1 shows its one-shot is consumed by vold at boot.
+- Next (if pursued): pin the verification policy for TA images loaded
+  from partitions (not only the dynamic loader), the exact image auth
+  block/OUs, and a benign self-signed TA proof plan with a stock-image
+  recovery path. No device actions yet.
