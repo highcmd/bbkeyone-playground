@@ -233,6 +233,27 @@ copies where — a candidate for an LK length/copy bug without C1.
   next inspect who writes `state+0x54`, `state+0x75c` and the slot word,
   and whether a benign type-1 command (`oem enable-usb-reset`) activates
   the flow without eMMC writes.
+
+### 0x2005 reachability follow-up (2026-12-03)
+
+The challenge flow is host-initiated but gated on `state[0] != 0`:
+- dispatch: type **0x1012** -> `0x8f63c868(state, msg+8)`; it sets
+  `state+0x54=1`, scans 16 slots with word==2 and `strncmp(slot+4,
+  msg+8, 31)` (`0x8f63c4ec`); if none matches it calls `0x8f63c5a0`,
+  which memsets a 112-byte slot, copies the name (31 B) to slot+4,
+  derives challenge data at slot+0x24 (`0x8f65c284`), sets the slot
+  word to 1 and sends a **0x2004 challenge** to the host.
+- type **0x1010** is the EVENT.PASSWORD path (`0x8f63b630`): logs,
+  sets `state+8=1`, calls `0x8f63f890` (returns 0/1/2).
+- live attempt on 2026-12-03 (fastboot, interface 1): sent 0x1010,
+  0x1012 with name "test" and with zeros, then a 0x2005 with
+  `r7=500`; **no challenge response** (EP2 IN timeouts) and the
+  fastboot loop stayed alive (`getvar` OK). The state/event gate
+  (`state[0]`, `0x8f63f890` result) was not satisfied, so the slot
+  copy/overflow did not run.
+- next: find who sets `state[0]` (connection/event), or capture the full
+  pcauthtool message sequence (it drives 0x1010/0x1012 correctly) and
+  replay it; then resend the oversized 0x2005.
 The interesting parsers are 0x2000 (device-info request, 0x8f63b72c),
 0x2005 (password response, 0x8f63cbc0 / "Invalid password response
 size" 0x8f6e1210), and 0x1014. Look for a length field copied into a

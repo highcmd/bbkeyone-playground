@@ -39,6 +39,17 @@ Repo: branch `bide-auth-replay`, all work committed.
    `0x8f65c750` when `[state+0x75c]!=0`. Gate reachability unproven on this
    no-device-password unit.
 
+## Update 2026-12-03 (after the first morning check)
+
+0x2005 reachability probed: the challenge flow is triggered by a host
+**0x1012** message (payload at +8 = slot name). The path sets
+`state+0x54=1`, creates a 112-byte slot, derives challenge data and sends
+a 0x2004 challenge; a 0x1010 message is the EVENT.PASSWORD event. Live
+attempts (0x1010, 0x1012 with "test"/zeros, then oversized 0x2005) got
+no challenge response — the `state[0]`/event gate was not satisfied — and
+LK stayed healthy (`getvar` OK). Next: find the `state[0]` setter or
+capture the full pcauthtool 0x1010/0x1012 exchange, then resend 0x2005.
+
 ## Next steps (in order)
 1. **0x2005 reachability.** Find the writers of `state+0x54`, `state+0x75c`
    and the slot word (auth_password `0x8f63aae8` flow). Try a benign type-1
