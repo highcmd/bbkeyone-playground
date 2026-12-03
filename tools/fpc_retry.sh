@@ -11,7 +11,7 @@ for i in $(seq 1 "$MAX"); do
   bash tools/fpc_session.sh
   rc=$?
   echo "attempt $i rc=$rc"
-  ls /tmp/fpc_[0-9]*.txt /tmp/fpc_inj_[0-9]*.txt >/dev/null 2>&1 && { echo FPC_OK; exit 0; }
+  if ls /tmp/fpc_[0-9]*.txt >/dev/null 2>&1 || ls /tmp/fpc_inj_[0-9]*.txt >/dev/null 2>&1; then echo FPC_OK; exit 0; fi
   # If the device is gone (panic/reboot), wait for the owner unlock.
   if ! timeout 420 adb wait-for-device >/dev/null 2>&1; then
     echo "no device after 420s; continuing attempts"

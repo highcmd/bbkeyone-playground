@@ -108,3 +108,35 @@ the enrolment state machine.
 Device (scratch/one boot): inject/retrieve round-trip, then qualify
 with several synthetic images; if stable, begin->inject->enrol (no
 end_enrol without approval). Watch pkt+8 and TA liveness.
+
+## Live result 2026-12-03 17:25 (pid 9679)
+
+First successful sensor-free injection session (root window via
+GhostLock; qsee3 --wait-signal --fpc-inject):
+
+```
+== fpc-inject uid=0 pid=9679
+== finj start rc=0 h=0x38fda29a10 errno=17
+== finj buf=0x38fe44e000 len=256
+== finj rc=0 st=00000000 rsp=00000000
+== fretr rc=0 st=00000000 rsp=00000000 b10=20 20 20 20
+== fqual rc=0 st=00000002 rsp=00000000
+```
+
+- (6,4) inject: rc 0, status 0 (the 0x2a00-byte raster was accepted
+  into the TA image object).
+- (6,1) retrieve_raw round-trip: rc 0, status 0, first bytes
+  `20 20 20 20`, matching the synthetic pattern.
+- (0xb,4) qualify: rc 0, in-band +2 (same baseline as without an
+  image); the image-quality parser ran on the injected buffer.
+- No TA death; one session per boot: after the root window the boot
+  enters a PathTrust "compromised" state where exec from /data returns
+  EPERM for all processes (even a copied /system/bin/true), so a
+  reboot is required before the next session.
+- Retry-driver bug fixed: a non-matching `fpc_[0-9]*.txt` glob made
+  `ls` fail even when `fpc_inj_<pid>.txt` existed; success detection
+  now tests the two globs independently.
+
+Next: begin_enrol (0xb,0) -> inject -> enrol (0xb,1), observe the
+algorithm status; end_enrol (0xb,2) remains approval-gated (it writes
+the wrapped template DB).
