@@ -67,6 +67,7 @@ static int g_fpc_end;
 static int g_gx;
 static int g_gx_fuzz;
 static int g_gx2;
+static int g_gx3;
 static int g_net_fd = -1;
 static const char *g_seq;
 static const char *g_go_path = "/data/local/tmp/root_go";
@@ -3428,6 +3429,99 @@ static void gx2_probe(FILE *o)
     QSEECom_shutdown_app(&h);
 }
 
+/* goodixfp cmd51 (0x33, HMAC token path) structured tests:
+ *  1. len 0x55 all-zero: C==0 -> clean in-band -1 (no OOB).
+ *  2. len 0x75 with D=0x20, F=0xc, C=0x20 and a dummy blob at req+0x55:
+ *     in-bounds decapsulation attempt + HMAC; response carries the token.
+ *  3. F=0x1000, C=0x100 (src OOB) as a crash probe, last.
+ * liveness cmd42 after each step. Gated by --gx3. */
+static void gx3_probe(FILE *o)
+{
+    char ln[256];
+    struct QSEECom_handle *h = NULL;
+    int sr = QSEECom_start_app(&h, "/firmware/image", "goodixfp", 0x2000);
+    snprintf(ln, sizeof(ln), "== gx3 start rc=%d h=%p errno=%d\n", sr, (void *)h, errno);
+    fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+    if (sr != 0 || !h) return;
+    uint8_t *base = *(uint8_t **)h;
+    uint32_t blen = *(uint32_t *)((char *)h + 8);
+    if (!base || blen < 0x1000) { QSEECom_shutdown_app(&h); return; }
+    {
+        uint8_t *rsp = base + 0x100;
+        uint8_t *req = base;
+        /* step 1: len 0x55 zeros */
+        memset(req, 0, 0x100);
+        req[0] = 0x33;
+        memset(rsp, 0, 0x900); rsp[0x800] = 0xff;
+        errno = 0; send_alarmed = 0; alarm(8);
+        int rc = QSEECom_send_cmd(h, req, 0x55, rsp, 0x900);
+        alarm(0);
+        snprintf(ln, sizeof(ln), "== gx3 s1 len=55 rc=%d%s st=%08x inb=%02x\n",
+                 rc, send_alarmed ? " ALARM" : "", ((uint32_t *)rsp)[0], rsp[0x800]);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        /* liveness */
+        memset(req, 0, 0x100); req[0] = 0x2a; /* cmd42 */
+        memset(rsp, 0, 0x900); rsp[0x800] = 0xff;
+        errno = 0; send_alarmed = 0; alarm(8);
+        rc = QSEECom_send_cmd(h, req, 0x10, rsp, 0x900);
+        alarm(0);
+        snprintf(ln, sizeof(ln), "== gx3 live1 rc=%d%s st=%08x\n",
+                 rc, send_alarmed ? " ALARM" : "", ((uint32_t *)rsp)[0]);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        if (send_alarmed) goto out;
+        /* step 2: len 0x75, D/F/C in-bounds + dummy blob */
+        memset(req, 0, 0x100);
+        req[0] = 0x33;
+        *(uint32_t *)(req + 0x1d) = 0x20;   /* D nonzero */
+        *(uint32_t *)(req + 0x4d) = 0x0c;   /* F offset */
+        *(uint32_t *)(req + 0x51) = 0x20;   /* C length */
+        memset(req + 0x55, 0x41, 0x20);     /* dummy blob at src */
+        memset(rsp, 0, 0x900); rsp[0x800] = 0xff;
+        errno = 0; send_alarmed = 0; alarm(8);
+        rc = QSEECom_send_cmd(h, req, 0x75, rsp, 0x900);
+        alarm(0);
+        snprintf(ln, sizeof(ln),
+                 "== gx3 s2 len=75 rc=%d%s st=%08x inb=%02x ts=%02x%02x%02x%02x h0=%02x%02x%02x%02x\n",
+                 rc, send_alarmed ? " ALARM" : "", ((uint32_t *)rsp)[0], rsp[0x800],
+                 rsp[0x1d], rsp[0x1e], rsp[0x1f], rsp[0x20],
+                 rsp[0x25], rsp[0x26], rsp[0x27], rsp[0x28]);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        /* liveness */
+        memset(req, 0, 0x100); req[0] = 0x2a;
+        memset(rsp, 0, 0x900); rsp[0x800] = 0xff;
+        errno = 0; send_alarmed = 0; alarm(8);
+        rc = QSEECom_send_cmd(h, req, 0x10, rsp, 0x900);
+        alarm(0);
+        snprintf(ln, sizeof(ln), "== gx3 live2 rc=%d%s st=%08x\n",
+                 rc, send_alarmed ? " ALARM" : "", ((uint32_t *)rsp)[0]);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        if (send_alarmed) goto out;
+        /* step 3: OOB src F=0x1000, C=0x100 (crash probe) */
+        memset(req, 0, 0x100);
+        req[0] = 0x33;
+        *(uint32_t *)(req + 0x1d) = 0x20;
+        *(uint32_t *)(req + 0x4d) = 0x1000;
+        *(uint32_t *)(req + 0x51) = 0x100;
+        memset(rsp, 0, 0x900); rsp[0x800] = 0xff;
+        errno = 0; send_alarmed = 0; alarm(8);
+        rc = QSEECom_send_cmd(h, req, 0x55, rsp, 0x900);
+        alarm(0);
+        snprintf(ln, sizeof(ln), "== gx3 s3 oob rc=%d%s st=%08x inb=%02x\n",
+                 rc, send_alarmed ? " ALARM" : "", ((uint32_t *)rsp)[0], rsp[0x800]);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        memset(req, 0, 0x100); req[0] = 0x2a;
+        memset(rsp, 0, 0x900); rsp[0x800] = 0xff;
+        errno = 0; send_alarmed = 0; alarm(8);
+        rc = QSEECom_send_cmd(h, req, 0x10, rsp, 0x900);
+        alarm(0);
+        snprintf(ln, sizeof(ln), "== gx3 live3 rc=%d%s st=%08x\n",
+                 rc, send_alarmed ? " ALARM" : "", ((uint32_t *)rsp)[0]);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+    }
+out:
+    QSEECom_shutdown_app(&h);
+}
+
 /* Legacy keymaster v0 (cmd 1..4 -> handler 0x1745c). The handler takes
  * (u32@+4, u32@+8) as the physical address and length of a registered
  * buffer. The userspace lib attaches to the already-loaded keymaster app
@@ -4011,6 +4105,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--gx")) g_gx = 1;
         else if (!strcmp(argv[i], "--gx-fuzz")) g_gx_fuzz = 1;
         else if (!strcmp(argv[i], "--gx2")) g_gx2 = 1;
+        else if (!strcmp(argv[i], "--gx3")) g_gx3 = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--seq") && i + 1 < argc) g_seq = argv[++i];
@@ -4101,6 +4196,20 @@ int main(int argc, char **argv) {
     maybe_start_kmsg();
     if (g_km_inline || g_km_ion) ion_snapshot();
     setenforce0();
+
+    /* goodixfp cmd51 structured token tests. */
+    if (g_gx3) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_enr_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== gx3 uid=%d pid=%d\n", getuid(), getpid());
+        gx3_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
 
     /* goodixfp isolated cmd39/cmd51 + liveness test. */
     if (g_gx2) {
