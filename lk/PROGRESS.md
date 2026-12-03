@@ -270,8 +270,8 @@ The challenge flow is host-initiated but gated on `state[0] != 0`:
 
 ### Password handshake captured + 0x2005 live attempt (2026-12-03)
 
-Owner set a screen-lock password ("<redacted>"), which activates the AuthBoot
-password flow on this unit. Captured the full exchange:
+Owner set a screen-lock password (not recorded here), which activates
+the AuthBoot password flow on this unit. Captured the full exchange:
 - host `oem enable-usb-reset` (type 1) -> LK sends a **32-byte 0x2002
   challenge** on EP2 IN: cookie `0xbba78701`, type 0x2002, zeros
   (+8), `0x0a`, `0x1388`, 16-byte nonce;
@@ -303,3 +303,101 @@ USB reset recovers a wedge.
   literal/MOVW ref found. Next: locate the setup dispatcher that indexes
   the table and the SET_DESCRIPTOR path; look for wLength-driven
   alloc/copy.
+
+## Correction 2026-12-03: 0x2005 slot overflow disproven; RTAS flows mapped
+
+The earlier "up to 436 B slot overflow" hypothesis was WRONG. Static
+analysis of the handlers now maps the AuthBoot surface precisely.
+
+### Session prerequisite (0x2000 sets state[0])
+`0x2000` (EVENT.HANDSHAKE, handler 0x8f63b72c) builds the 548-B 0x2001
+reply with 0x8f63bbd4 and sends it via 0x8f63b3e0. On send success it
+branches to 0x8f63b8fc: reset 0x8f63b2f0(state), then **state[0]=1**
+(`strb r3,[sp,#0x238]`, 0x8f63b908). Without this exchange a type-1
+command fails after 5 s (`FAILauthboot command permission denied`, no
+0x2002); with it, the command policy queues an internal 0x1010 event
+(auth_password 0x8f63aae8 -> 0x8f63c310 with type 0x1010 -> 0x8f63bf34/
+0x8f63c010) and LK sends the 32-B 0x2002 challenge. The fastboot loop
+then blocks until a valid 0x2003 (64-B password hash at msg+8) or a USB
+reset; it does not time out in <30 s.
+
+### 0x2005 is not a memcpy overflow
+0x8f63cbc0 validates `[msg+4]==0x2005`, `[msg+8]==0`, then
+`r7 = u16[msg+0xc] + u16[msg+0xe] + 4`, `r7 <= 512`. The slot path
+(0x8f65c4f4) is an RTAS response **verifier/parser**, not a copy:
+- 0x8f65c1d0 validates the outer form `u16 len1, u16 len2` with
+  `len1+len2+4 == r7` and splits the two blocks;
+- 0x8f65ba3c is a bounded BER-style TLV walker (`cmp r1,r6; bcc error`);
+- writes into the 68-B slot context are bounded: memset/memcpy 18 B at
+  ctx+0x2e, and `min(len,18)` at ctx (0x8f65c6d0).
+So the 528-B 0x2005 test only produced "response failed to verify"; the
+morning reset was the `oem enable-usb-reset` command/auth path, not an
+overflow. The heap path (state+0x75c) calls 0x8f65c750
+(`rtas_verify_nv_sig_response`), same verifier family.
+
+### 0x1012 = RTAS tool-permission flow (0x2004 challenge)
+Dispatch 0x8f63b620 -> 0x8f63c868(state, msg+8). Requires state[0]!=0;
+sets state+0x54=1; looks up slots; 0x8f63c5a0 memsets a 112-B slot,
+copies the name to slot+4, calls 0x8f65c284(slot+0x24, name), builds a
+524-B type 0x2004 challenge with 0x8f65c3b0 and sends it.
+The name is an RTAS **tool key**, not a command: 0x8f65cb9c builds
+`<tool>-<product><variant>` and looks it up in the 35-entry table at
+0x8f7990a0 (5 tools x 7 variants). For this unit product/variant is
+bbb100emea, tools: AUTHBOOT, DBGSIG, DDT, NVSIG, STP. "test" failed
+with "Could not find RTAS key for tool test"; **"AUTHBOOT" produced the
+524-B 0x2004 challenge** (contains "AUTHBOOT-bbb100emea").
+
+### 0x1016 = EVENT.RTAS_SIGN (NVSIG), heap path
+Dispatch 0x8f63b608 -> 0x8f63cdf4(state, msg+8, msg+40, u32[msg+296]).
+Requires state[0]!=0; sets state+0x75c=1; initializes the NVSIG heap
+context [0x8f7cbd50]/flag [0x8f7cbd4c] via 0x8f63c6cc -> 0x8f65c284
+("NVSIG"); then 0x8f65c434(ctx, a=msg+8, b=msg+40, c=u32[msg+296],
+out=stack 512-B, outlen=512) builds a challenge and sends 0x2004.
+Verified: a 300-B message (a="A", b=0x42..., c=16) yields a 524-B
+0x2004 with "NVSIG-bbb100emea". The later 0x2005 (state+0x54==0) goes
+to the heap verifier 0x8f65c750.
+
+### Challenge builder 0x8f65be14: 16-bit truncation in the size check
+Args are {tag 5, strlen(a), a} and {tag 6, c, b}. It computes
+`r2 = 4 + strlen(a) + c`, `r7 = r2 + 0x81`; the outlen check at
+0x8f65bef0 is `uxth(r7) + [key+4] + 24 <= outlen` (16-bit truncation!),
+then allocates r7 (0x8f67d810) and r2+0x1e (0x8f67d8a0), encodes via
+0x8f65b780, signs via 0x8f66fe44 with key entry fields
+([entry+0xc]=0x8f6e6304, [entry+0x10]=0x88), and memcpy's r7 bytes to
+out+24+[entry+4] (0x8f65c09c). The encoder 0x8f65b780 writes a
+**1-byte length** (`strb len,[dst]`), so c>255 truncates the TLV
+length field even though memcpy copies the full c bytes.
+NVSIG key entry (table index 23): {name, 0x10, 0x1, 0x8f6e6304, 0x88}.
+
+### Dynamic results and new wedge (2026-12-03)
+- c=16 (small): 0x2004 challenge OK; LK healthy. Path validated.
+- c=0x1007A = 65658 (chosen so uxth(r7)=0x100 and the truncated outlen
+  check passes while the real memcpy length is 0x10100): no 0x2004,
+  and the **entire LK USB stack wedged** — both EP2 and the fastboot
+  loop time out (rc=-7), device still enumerated as 0fca:8040.
+- USBDEVFS_RESET then failed with ENODEV because the device vanished
+  from the bus (likely LK reset/reboot from the wedged state). Waiting
+  for re-enumeration (0fca:8040 fastboot or 0fca:8041 Android).
+- Open question: is the wedge a malloc storm, an unbounded crypto
+  operation (0x8f66fe44) on ~64 KB, or an OOB read of ~64 KB from the
+  message heap? The 512-B stack `out` was not visibly smashed (no
+  immediate exception), so the flow likely stalls before the memcpy.
+
+### Tooling
+`lk/tools/authboot_iso.py` drives iface 0 (fastboot) and iface 1
+(EP2 OUT 0x02 / IN 0x82) from one process: `--dev-info` sends the 28-B
+0x2000 request and reads 548 B, `--send HEX` sends an AuthBoot message,
+`--auth-read` collects the reply. `tools/usbreset_0fca.sh` recovers a
+wedged LK USB stack (USBDEVFS_RESET 0x5514) when the device node is
+still present.
+
+### Next
+1. Confirm whether the device returns to LK fastboot or Android; if LK
+   rebooted, the AuthBoot state is fresh (state[0]=0).
+2. Probe the c=255/256 boundary after a fresh 0x2000 to see whether the
+   builder rejects >255 before the crypto (the 1-byte TLV length).
+3. Inspect 0x8f66fe44 (signer) for size limits and whether the 16-bit
+   truncation can be combined with a <=255 TLV length to overflow the
+   512-B stack `out` (the memcpy at 0x8f65c09c).
+4. Retest 0x2005 r7=500 against a genuine 0x1012/0x2004 AUTHBOOT slot
+   to confirm the verifier rejects it without crashing.
