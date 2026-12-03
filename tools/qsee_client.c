@@ -71,6 +71,7 @@ static int g_gx3;
 static int g_gx4;
 static int g_fpc_fuzzimg;
 static int g_cpfw;
+static int g_fpc_identify;
 static int g_net_fd = -1;
 static const char *g_seq;
 static const char *g_go_path = "/data/local/tmp/root_go";
@@ -3708,6 +3709,86 @@ static void cpfw_probe(FILE *o)
     closedir(d);
 }
 
+/* fpctzapp identify fuzz: inject a raster and run (0xb,3) identify
+ * against the enrolled template. With a non-empty DB this reaches the
+ * matching parser (0xd6a0/0xd72c). Logs statuses and the first packet
+ * words; detects a genuine TA death. Gated by --fpc-identify. */
+static void fpc_identify_probe(FILE *o)
+{
+    char ln[256];
+    int ion = open("/dev/ion", O_RDWR);
+    if (ion < 0) {
+        snprintf(ln, sizeof(ln), "== fid ion errno=%d\n", errno);
+        fprintf(o, "%s", ln); net_line(ln); return;
+    }
+    struct ion_alloc_q ad;
+    memset(&ad, 0, sizeof(ad));
+    ad.len = 0x3000; ad.align = 0x1000; ad.heap_mask = 0x8000000;
+    if (ioctl(ion, ION_IOC_ALLOC_, &ad) != 0) {
+        snprintf(ln, sizeof(ln), "== fid alloc errno=%d\n", errno);
+        fprintf(o, "%s", ln); net_line(ln); close(ion); return;
+    }
+    struct ion_fd_q fdq = { ad.handle, -1 };
+    if (ioctl(ion, ION_IOC_MAP_, &fdq) != 0) {
+        snprintf(ln, sizeof(ln), "== fid map errno=%d\n", errno);
+        fprintf(o, "%s", ln); net_line(ln); close(ion); return;
+    }
+    uint8_t *buf = mmap(NULL, 0x3000, PROT_READ | PROT_WRITE, MAP_SHARED, fdq.fd, 0);
+    if (buf == MAP_FAILED) {
+        snprintf(ln, sizeof(ln), "== fid mmap errno=%d\n", errno);
+        fprintf(o, "%s", ln); net_line(ln); close(fdq.fd); close(ion); return;
+    }
+    struct QSEECom_handle *h = NULL;
+    int sr = QSEECom_start_app(&h, "/firmware/image", "fpctzapp", 0x80);
+    snprintf(ln, sizeof(ln), "== fid start rc=%d h=%p errno=%d\n", sr, (void *)h, errno);
+    fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+    if (sr != 0 || !h) goto out;
+    {
+        uint8_t *base = *(uint8_t **)h;
+        uint32_t blen = *(uint32_t *)((char *)h + 8);
+        if (!base || blen < 0x80) goto out;
+        int r11 = fpc_send_pkt(h, base, buf, fdq.fd, 0xb, 11, 0, NULL, 0);
+        snprintf(ln, sizeof(ln), "== fid dbid rc=%d st=%08x id=%08x %08x\n",
+                 r11, ((uint32_t *)buf)[2], ((uint32_t *)buf)[4], ((uint32_t *)buf)[5]);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        int r8 = fpc_send_pkt(h, base, buf, fdq.fd, 0xb, 8, 5, NULL, 0);
+        snprintf(ln, sizeof(ln), "== fid count rc=%d st=%08x cnt=%08x id0=%08x\n",
+                 r8, ((uint32_t *)buf)[2], ((uint32_t *)buf)[3], ((uint32_t *)buf)[4]);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        for (int v = 0; v < 120; v++) {
+            uint8_t img[0x2a00];
+            uint32_t seed = 0x85ebca6bu ^ (uint32_t)(v * 2654435761u);
+            int kind = (seed >> 4) % 10;
+            fpc_mk_raster(kind, img);
+            if (v % 7 == 0) {
+                for (uint32_t i = 0; i < 0x2a00; i++)
+                    img[i] = (uint8_t)((i * 31 + v * 17) & 0xff);
+            }
+            int ri = fpc_send_pkt(h, base, buf, fdq.fd, 6, 4, 0x2a00, img, 0x2a00);
+            uint32_t ist = ((uint32_t *)buf)[2];
+            int rd = fpc_send_pkt(h, base, buf, fdq.fd, 0xb, 3, 0, NULL, 0);
+            uint32_t dst = ((uint32_t *)buf)[2];
+            uint32_t d3 = ((uint32_t *)buf)[3];
+            uint32_t d4 = ((uint32_t *)buf)[4];
+            int was = send_alarmed;
+            snprintf(ln, sizeof(ln),
+                     "== fid v=%d kind=%d inj=%d:%08x id=%d:%08x w3=%08x w4=%08x\n",
+                     v, kind, ri, ist, rd, dst, d3, d4);
+            fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+            if (ri < 0 || rd < 0 || was) {
+                snprintf(ln, sizeof(ln), "== fid CRASH/STOP at v=%d kind=%d\n", v, kind);
+                fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+                break;
+            }
+        }
+    }
+out:
+    if (h) QSEECom_shutdown_app(&h);
+    munmap(buf, 0x3000);
+    close(fdq.fd);
+    close(ion);
+}
+
 /* Legacy keymaster v0 (cmd 1..4 -> handler 0x1745c). The handler takes
  * (u32@+4, u32@+8) as the physical address and length of a registered
  * buffer. The userspace lib attaches to the already-loaded keymaster app
@@ -4295,6 +4376,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--gx4")) g_gx4 = 1;
         else if (!strcmp(argv[i], "--fpc-fuzzimg")) g_fpc_fuzzimg = 1;
         else if (!strcmp(argv[i], "--cpfw")) g_cpfw = 1;
+        else if (!strcmp(argv[i], "--fpc-identify")) g_fpc_identify = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--seq") && i + 1 < argc) g_seq = argv[++i];
@@ -4385,6 +4467,20 @@ int main(int argc, char **argv) {
     maybe_start_kmsg();
     if (g_km_inline || g_km_ion) ion_snapshot();
     setenforce0();
+
+    /* fpctzapp identify fuzz against the enrolled template. */
+    if (g_fpc_identify) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_enr_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== fpc-identify uid=%d pid=%d\n", getuid(), getpid());
+        fpc_identify_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
 
     /* Copy device TA images for host comparison (root window). */
     if (g_cpfw) {
