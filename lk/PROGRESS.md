@@ -743,3 +743,15 @@ artifacts (RTAS response / EDL Firehose) that are not available.
   parsers (sparse chunk math, download->flash state, erase ranges) and
   the USB control path; then a fastboot sparse fuzz campaign on `cache`
   (fastboot CLI present; type-1 works without the password per H10).
+- 2026-12-03 (bootmode gate audit, exact): command permission lookup
+  (0x8f63a2e4) is an exact match: strncmp over the table name's length
+  AND strlen(cmd)==strlen(name); the caller (0x8f631850) only dispatches
+  when 0x8f63a800 returns 1, so non-whitelisted = -1 is denied. The
+  suffix/prefix trick (dispatcher is prefix-based) is dead.
+- Callers of set_bootmode 0x8f64d960: product handler 0x8f635700 passes
+  (1,0) [type 1, callable, writes PRODUCT_MODE], factory handler
+  0x8f63579c passes (0,0) [type 6 -> RTAS perm 0x1004, denied], and the
+  boot path 0x8f630d08 passes (1,1) [direct write path]. No reachable
+  path passes mode 0. FACTORY_MODE still needs LK/TEE code exec.
+- Latent C2 stack overflow: auth_rtas_init 0x8f63ac14 has exactly one
+  caller (0x8f63a3ec) with a fixed string; not reachable.
