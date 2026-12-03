@@ -467,3 +467,30 @@ This proves the memcpy is reached and the canary is what stops it.
   sites 0x8f680ec4 / 0x8f681e34), AuthBoot receive producer heap
   accounting, and any handler that copies a host length into a heap
   object rather than a stack array.
+
+## Fallback canary tested; RTAS key is a possible signing oracle
+
+- `get_random_uint32` fallback 0x8f67d96c is a deterministic LCG:
+  state at 0x8f7a9644 (image seed 0x3039), next = 12345*state+17.
+  First output would be 0x09156cc2. Live test with sl=140 and that
+  canary still wedges LK, so the guard is the SCM/TEE value (or the
+  LCG state was advanced by earlier rand() calls). The canary path is
+  closed without an info leak.
+- 0x1014 is only a permission-bit query: 0x8f63c9c4 finds a slot by
+  name, calls 0x8f65c8a4 -> 0x8f65ca6c, which checks the slot context
+  type (1 = 0x1000 domain, 2 = 0x2000 domain), a magic (0x2346/0x2347)
+  and a bit in ctx+0x30/0x38 selected by the host event. No copy.
+- New lead: the RTAS key blob (type byte 0x04, 136 bytes) is in the
+  image at 0x8f6e6304 (NVSIG, entry 23) and 0x8f6e5788 (AUTHBOOT,
+  entry 2). The same key entry is used by the challenge builder
+  (sign path 0x8f66fe44, key fields +0xc/+0x10=0x88) and by the
+  response verifier (0x8f66fb7c). If the primitive is symmetric/MAC,
+  LK is a signing oracle: a 0x2004 challenge signature could be
+  replayed as a 0x2005 response for block1 with the same hash, which
+  would bypass the RTAS permission check without TEE credentials.
+  Next: identify the primitive via the crypto context init 0x8f66f9b8
+  and check whether the 0x2004 output embeds a raw MAC over the data
+  the verifier hashes.
+- Device state after the candidate test: LK wedged (watchdog
+  re-enumerated 0fca:8040 as device 056, but fastboot does not
+  answer). A power cycle is needed; no eMMC/fuse writes were made.
