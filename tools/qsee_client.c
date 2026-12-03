@@ -4025,14 +4025,15 @@ static void fpc_seedimg_probe(FILE *o)
                 }
                 int ri = fpc_send_pkt(h, base, buf, fdq.fd, 6, 4, 0x2a00, img, 0x2a00);
                 uint32_t ist = ((uint32_t *)buf)[2];
-                int rd = fpc_send_pkt(h, base, buf, fdq.fd, 0xb, 3, 0, NULL, 0);
+                int useq = v & 1;  /* alternate identify / qualify_image */
+                int rd = fpc_send_pkt(h, base, buf, fdq.fd, 0xb, useq ? 4 : 3, 0, NULL, 0);
                 uint32_t dst = ((uint32_t *)buf)[2];
                 uint32_t d3 = ((uint32_t *)buf)[3];
                 uint32_t d4 = ((uint32_t *)buf)[4];
                 int was = send_alarmed;
                 snprintf(ln, sizeof(ln),
-                         "== seedimg v=%d k=%d inj=%d:%08x id=%d:%08x w3=%08x w4=%08x\n",
-                         v, k, ri, ist, rd, dst, d3, d4);
+                         "== seedimg v=%d k=%d op=%s inj=%d:%08x r=%d:%08x w3=%08x w4=%08x\n",
+                         v, k, useq ? "q" : "id", ri, ist, rd, dst, d3, d4);
                 fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
                 sent++;
                 if (ri < 0 || was) break;
