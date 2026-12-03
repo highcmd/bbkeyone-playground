@@ -102,11 +102,10 @@ return 0 (in-band errors) — unknown returns -1 via the QSEECom rsp.
 | 10 | 0x3cc0 | set_active_fingerprint_set | state-changing |
 | 11 | 0x3ce0 | get_template_db_id (writes u64 to buf+0x10) | read-only |
 
-Case 8 detail: compares the DB count against the caller capacity at
-buf+0xc, then copies `count*4` bytes to buf+0x10, but does **not**
-check that against the declared ION length (`sbuf[0]`). With a
-non-empty DB and a large/forged length this can overrun the packet.
-Requires at least one enrolled template.
+Case 8 detail (corrected 2026-12-03 by the fs/DB analysis): the count
+is the number of occupied record slots, capped at 5; the copy is
+`count*4 <= 20` bytes at buf+0x10. With the bio size gate >= 0x28 this
+is NOT an OOB write. See `fpctzapp-fs-db-2026-12-03.md`.
 
 ## 6. Other groups (labels and safe subsets)
 
@@ -162,7 +161,9 @@ bounds fuzzing varies sbuf[0] (and bio pkt[0xc]) instead.
 - Bio: (0xb,7) load_empty_db, (0xb,9) delete_template, (0xb,10)
   set_active_fingerprint_set, (0xb,0/1/2) begin/enrol/end_enrol,
   (0xb,3/4/5) identify/qualify/update_template.
-- Group 0x2 (fs): persistent file store/load.
+- Group 0x2 (fs): (2,0xd) store / (2,0xc) load — persistent file I/O;
+  never target the active user.db. Mapped in
+  `fpctzapp-fs-db-2026-12-03.md`.
 - Groups 0x5/0xa: sensortest/sensor, hardware state.
 - Group 0x8: navigation start/stop may block.
 - Legacy plain send_cmd IDs 1/0x45/0x205/0x400/0xb56: separate path,
