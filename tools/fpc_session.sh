@@ -1,10 +1,11 @@
 #!/bin/bash
 # Safe fpctzapp session: settle -> stage1 (permissive) -> arm qsee3
-# --wait-signal --fpc -> stage2 root window -> pull fpc_*.txt.
+# --wait-signal $QSEE_MODE -> stage2 root window -> pull fpc_*.txt.
 # No keymaster fuzz phases; the qsee3 fpc mode runs only fpc_real_probe
 # (safe allowlist; hfpc_fuzz must NOT be present for the first session).
 cd /home/dev/deeps/keyone-re || exit 1
 UPTIME_MIN=${UPTIME_MIN:-150}
+QSEE_MODE=${QSEE_MODE:---fpc}
 GATE_MAX=${GATE_MAX:-20}
 echo "=== fpc_session start $(date) uptime_min=$UPTIME_MIN gate=$GATE_MAX ==="
 timeout 120 adb wait-for-device || { echo NO_DEVICE; exit 2; }
@@ -52,7 +53,7 @@ if [ "$GE" != "Permissive" ] && [ "$GW" != "yes" ]; then
 fi
 
 echo "--- arm fpc client ---"
-timeout 30 adb shell "nohup env LD_LIBRARY_PATH=/vendor/lib64:/system/lib64 /data/local/tmp/qsee3 --wait-signal --fpc > /data/local/tmp/fpc_client.log 2>&1 &"
+timeout 30 adb shell "nohup env LD_LIBRARY_PATH=/vendor/lib64:/system/lib64 /data/local/tmp/qsee3 --wait-signal $QSEE_MODE > /data/local/tmp/fpc_client.log 2>&1 &"
 timeout 20 adb shell 'i=0; while [ $i -lt 50 ]; do [ -s /data/local/tmp/client_pid ] && break; sleep 0.2; i=$((i+1)); done; echo armed'
 
 echo "--- stage2 ---"
@@ -89,5 +90,5 @@ timeout 30 adb pull /data/local/tmp/fpc_client.log /tmp/fpc_client.log >/dev/nul
 echo "=== host fpc logs ==="
 ls -l /tmp/fpc_*.txt /tmp/fpc_client.log 2>/dev/null
 echo "=== fpc_session end $(date) ==="
-ls /tmp/fpc_[0-9]*.txt >/dev/null 2>&1 && exit 0
+ls /tmp/fpc_[0-9]*.txt /tmp/fpc_inj_[0-9]*.txt >/dev/null 2>&1 && exit 0
 exit 6
