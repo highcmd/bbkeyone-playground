@@ -165,3 +165,22 @@ Next: map status +6 and the enrol/qualify parser checks (0xd93c /
 image variants that could progress the state machine. Separately assess
 the (6,4) small-allocation OOB read and (6,1) retrieval as a possible
 info-leak primitive.
+
+## Live multi-touch and end_enrol 2026-12-03 19:06 (pid 9682)
+
+```
+begin st=0
+touch 0..19: enrol +1, rem 0x13 -> 0x12 -> ... -> 0x01
+touch 19:    enrol status 0, rem 0        (enrolment algorithm completed)
+end_enrol (0xb,2): qsee rc 0, in-band status 0xffffffff (-1)
+get_template_ids: count 0
+get_template_db_id: changed (fresh session id)
+```
+
+- The enrolment state machine completes with status 0 and remaining
+  touches 0 using synthetic ridge images only (no sensor).
+- end_enrol still returns -1, so the template DB is not committed
+  (count stays 0). The handler likely requires a packet field the HAL
+  supplies (template name/id/size, active group) or a different state.
+- Next: map end_enrol 0x3970 and the HAL fpc_tee_end_enrol packet;
+  send the exact layout, then re-check (0xb,8) for count 1.
