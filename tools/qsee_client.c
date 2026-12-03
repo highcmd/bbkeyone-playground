@@ -77,6 +77,7 @@ static int g_fpc_realgrab_loop;
 static int g_fpc_seedimg;
 static int g_fpc_oversize;
 static int g_fpc_fsdb;
+static int g_ta_enum;
 static int g_net_fd = -1;
 static const char *g_seq;
 static const char *g_go_path = "/data/local/tmp/root_go";
@@ -4250,6 +4251,27 @@ out:
     close(ion);
 }
 
+/* TA reachability inventory: start_app/shutdown only, no commands.
+ * Gated by --ta-enum. */
+static void ta_enum_probe(FILE *o)
+{
+    static const char *names[] = {
+        "keymaster", "gatekeeper", "fpctzapp", "goodixfp", "securemm",
+        "mdtp", "isdbtmm", "alipay", "mba", "cmnlib", "cmnlib64",
+        "lksecapp", "blackber", "blackberry"
+    };
+    char ln[192];
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        struct QSEECom_handle *h = NULL;
+        errno = 0;
+        int rc = QSEECom_start_app(&h, "/firmware/image", names[i], 0x1000);
+        snprintf(ln, sizeof(ln), "== ta %s rc=%d h=%p errno=%d\n",
+                 names[i], rc, (void *)h, errno);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        if (rc == 0 && h) QSEECom_shutdown_app(&h);
+    }
+}
+
 /* Legacy keymaster v0 (cmd 1..4 -> handler 0x1745c). The handler takes
  * (u32@+4, u32@+8) as the physical address and length of a registered
  * buffer. The userspace lib attaches to the already-loaded keymaster app
@@ -4843,6 +4865,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--fpc-seedimg")) g_fpc_seedimg = 1;
         else if (!strcmp(argv[i], "--fpc-oversize")) g_fpc_oversize = 1;
         else if (!strcmp(argv[i], "--fpc-fsdb")) g_fpc_fsdb = 1;
+        else if (!strcmp(argv[i], "--ta-enum")) g_ta_enum = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--seq") && i + 1 < argc) g_seq = argv[++i];
@@ -4944,6 +4967,20 @@ int main(int argc, char **argv) {
         fprintf(fo, "== fpc-realgrab%s uid=%d pid=%d\n",
                 g_fpc_realgrab_loop ? "-loop" : "", getuid(), getpid());
         fpc_realgrab_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
+
+    /* TA reachability inventory (no commands). */
+    if (g_ta_enum) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_enr_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== ta-enum uid=%d pid=%d\n", getuid(), getpid());
+        ta_enum_probe(fo);
         fclose(fo);
         sync();
         return 0;
