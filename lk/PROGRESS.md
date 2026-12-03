@@ -449,3 +449,21 @@ This proves the memcpy is reached and the canary is what stops it.
 3. Tooling: `lk/tools/rtas_probe.py` (0x2000 + 0x1016 + crafted 0x2005
    + timing ping). Note stdout buffering hid the progress when the
    device wedges; use flush=True or unbuffered (-u) next time.
+
+## Canary is a TEE secure random: overflow blocked (2026-12-03)
+
+- The guard global 0x8f7d1034 is in BSS and is initialized at
+  0x8f629758: `bl 0x8f617a2c` (get_random_uint32) then `str r0,[r6]`.
+- get_random_uint32 0x8f617a2c -> get_random 0x8f617888 -> SCM call
+  (0x8f6162dc with service 10/1) into the static randbuf 0x8f7b4700;
+  failure logs "scm_call for random failed !!!" and falls back to
+  0x8f67d96c. Strings at 0x8f6d5fe4/0x8f6d600c/0x8f6d602c.
+- Live test: sl=140 with canary bytes 0x00000000 also wedges LK, so the
+  guard is not zero (it is the TEE value or a deterministic fallback).
+- Consequence: the 0x8f65b85c stack overflow is real and host-reachable
+  but cannot be turned into control flow without an info leak of the
+  guard, or a different corruption that is not canary-protected.
+- Next surfaces: USB control path (GET/SET_DESCRIPTOR, the two 0x7FFF
+  sites 0x8f680ec4 / 0x8f681e34), AuthBoot receive producer heap
+  accounting, and any handler that copies a host length into a heap
+  object rather than a stack array.

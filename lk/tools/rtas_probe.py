@@ -18,6 +18,7 @@ Any 0x2005 with sl > 136 overflows the 136-byte stack buffer
 (sp+0x4c) in 0x8f65b85c; sl=136 fills it exactly (no overflow).
 """
 import argparse
+import os
 import ctypes as C
 import struct
 import sys
@@ -201,10 +202,9 @@ def main():
             print(f"median base={sorted(b)[len(b)//2]:.1f}ms "
                   f"median test={sorted(t)[len(t)//2]:.1f}ms")
     finally:
-        LIB.libusb_release_interface(h, 1)
-        LIB.libusb_release_interface(h, 0)
-        LIB.libusb_close(h)
-        LIB.libusb_exit(ctx)
+        # A wedged LK makes libusb_close/release block in the kernel;
+        # skip cleanup and let the OS close the fds.
+        os._exit(0)
 
 
 if __name__ == "__main__":
