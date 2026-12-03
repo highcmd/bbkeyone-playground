@@ -76,6 +76,7 @@ static int g_fpc_realgrab;
 static int g_fpc_realgrab_loop;
 static int g_fpc_seedimg;
 static int g_fpc_oversize;
+static int g_fpc_fsdb;
 static int g_net_fd = -1;
 static const char *g_seq;
 static const char *g_go_path = "/data/local/tmp/root_go";
@@ -4099,6 +4100,156 @@ static void fpc_oversize_probe(FILE *o)
     close(ion);
 }
 
+/* fpctzapp fs group live test: dump the owner DB to scratch paths,
+ * round-trip it, then load a tag-tampered copy. Also confirms the inject
+ * size equality check. Never targets the active user.db. Gated by
+ * --fpc-fsdb. */
+static int fpc_fs_path_cmd(struct QSEECom_handle *h, uint8_t *base,
+                           uint8_t *buf, int ionfd, uint32_t sub,
+                           const char *path)
+{
+    uint32_t n = (uint32_t)strlen(path) + 1;
+    return fpc_send_pkt(h, base, buf, ionfd, 2, sub, n,
+                        (const uint8_t *)path, n);
+}
+
+static void fpc_fsdb_probe(FILE *o)
+{
+    char ln[256];
+    char p1[160], p2[160], p3[160];
+    mkdir("/data/local/tmp/fpdbprobe", 0777);
+    snprintf(p1, sizeof(p1), "/data/local/tmp/fpdbprobe/own_%d.wrapped", getpid());
+    snprintf(p2, sizeof(p2), "/persist/data/fpdbprobe_%d.wrapped", getpid());
+    snprintf(p3, sizeof(p3), "/data/local/tmp/fpdbprobe/tamper_%d.wrapped", getpid());
+    int ion = open("/dev/ion", O_RDWR);
+    if (ion < 0) return;
+    struct ion_alloc_q ad;
+    memset(&ad, 0, sizeof(ad));
+    ad.len = 0x3000; ad.align = 0x1000; ad.heap_mask = 0x8000000;
+    if (ioctl(ion, ION_IOC_ALLOC_, &ad) != 0) { close(ion); return; }
+    struct ion_fd_q fdq = { ad.handle, -1 };
+    if (ioctl(ion, ION_IOC_MAP_, &fdq) != 0) { close(ion); return; }
+    uint8_t *buf = mmap(NULL, 0x3000, PROT_READ | PROT_WRITE, MAP_SHARED, fdq.fd, 0);
+    if (buf == MAP_FAILED) { close(fdq.fd); close(ion); return; }
+    struct QSEECom_handle *h = NULL;
+    int sr = QSEECom_start_app(&h, "/firmware/image", "fpctzapp", 0x80);
+    snprintf(ln, sizeof(ln), "== fsdb start rc=%d h=%p errno=%d\n", sr, (void *)h, errno);
+    fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+    if (sr == 0 && h) {
+        uint8_t *base = *(uint8_t **)h;
+        struct stat st;
+        int r;
+        if (!base) goto out;
+#define FSDB_REOPEN() do { \
+            QSEECom_shutdown_app(&h); h = NULL; \
+            sr = QSEECom_start_app(&h, "/firmware/image", "fpctzapp", 0x80); \
+            base = (sr == 0 && h) ? *(uint8_t **)h : NULL; \
+            snprintf(ln, sizeof(ln), "== fsdb reopen rc=%d base=%p\n", sr, (void *)base); \
+            fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2); \
+            if (!base) goto out; \
+        } while (0)
+        r = fpc_send_pkt(h, base, buf, fdq.fd, 0xb, 11, 0, NULL, 0);
+        snprintf(ln, sizeof(ln), "== fsdb dbid0 rc=%d st=%08x id=%08x %08x\n",
+                 r, ((uint32_t *)buf)[2], ((uint32_t *)buf)[4], ((uint32_t *)buf)[5]);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        r = fpc_send_pkt(h, base, buf, fdq.fd, 0xb, 8, 5, NULL, 0);
+        snprintf(ln, sizeof(ln), "== fsdb count0 rc=%d st=%08x cnt=%08x id0=%08x\n",
+                 r, ((uint32_t *)buf)[2], ((uint32_t *)buf)[3], ((uint32_t *)buf)[4]);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+
+        r = fpc_fs_path_cmd(h, base, buf, fdq.fd, 0xd, p1);
+        int e1 = errno;
+        memset(&st, 0, sizeof(st)); stat(p1, &st);
+        snprintf(ln, sizeof(ln), "== fsdb store_tmp rc=%d st=%08x rsp=%08x errno=%d size=%ld\n",
+                 r, ((uint32_t *)buf)[2], ((uint32_t *)(base + 0x40))[0], e1,
+                 (long)st.st_size);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+
+        r = fpc_fs_path_cmd(h, base, buf, fdq.fd, 0xd, p2);
+        int e2 = errno;
+        memset(&st, 0, sizeof(st)); stat(p2, &st);
+        snprintf(ln, sizeof(ln), "== fsdb store_persist rc=%d st=%08x errno=%d size=%ld\n",
+                 r, ((uint32_t *)buf)[2], e2, (long)st.st_size);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        if (st.st_size > 0) unlink(p2);
+
+        FSDB_REOPEN();
+        r = fpc_send_pkt(h, base, buf, fdq.fd, 0xb, 8, 5, NULL, 0);
+        snprintf(ln, sizeof(ln), "== fsdb count1 rc=%d st=%08x cnt=%08x id0=%08x\n",
+                 r, ((uint32_t *)buf)[2], ((uint32_t *)buf)[3], ((uint32_t *)buf)[4]);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+
+        r = fpc_fs_path_cmd(h, base, buf, fdq.fd, 0xc, p1);
+        int e3 = errno;
+        snprintf(ln, sizeof(ln), "== fsdb load_own rc=%d st=%08x rsp=%08x errno=%d\n",
+                 r, ((uint32_t *)buf)[2], ((uint32_t *)(base + 0x40))[0], e3);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        r = fpc_send_pkt(h, base, buf, fdq.fd, 0xb, 8, 5, NULL, 0);
+        snprintf(ln, sizeof(ln), "== fsdb count2 rc=%d st=%08x cnt=%08x id0=%08x\n",
+                 r, ((uint32_t *)buf)[2], ((uint32_t *)buf)[3], ((uint32_t *)buf)[4]);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+
+        FSDB_REOPEN();
+        {
+            int f = open(p1, O_RDONLY);
+            int g = open(p3, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+            uint8_t tmp[0x1000];
+            ssize_t n;
+            int flipped = 0;
+            if (f >= 0 && g >= 0) {
+                snprintf(ln, sizeof(ln), "== fsdb tamper copy...\n");
+                fprintf(o, "%s", ln);
+                while ((n = read(f, tmp, sizeof(tmp))) > 0) {
+                    if (!flipped && n > 0x30) { tmp[0x30] ^= 0x5a; flipped = 1; }
+                    (void)!write(g, tmp, n);
+                }
+                fsync(g);
+            }
+            if (f >= 0) close(f);
+            if (g >= 0) close(g);
+            memset(&st, 0, sizeof(st)); stat(p1, &st);
+            snprintf(ln, sizeof(ln), "== fsdb tamper flipped=%d size=%ld\n",
+                     flipped, (long)st.st_size);
+            fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        }
+        r = fpc_fs_path_cmd(h, base, buf, fdq.fd, 0xc, p3);
+        int e4 = errno;
+        snprintf(ln, sizeof(ln), "== fsdb load_tamper rc=%d st=%08x rsp=%08x errno=%d\n",
+                 r, ((uint32_t *)buf)[2], ((uint32_t *)(base + 0x40))[0], e4);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        r = fpc_send_pkt(h, base, buf, fdq.fd, 0xb, 11, 0, NULL, 0);
+        snprintf(ln, sizeof(ln), "== fsdb dbid_after_tamper rc=%d st=%08x id=%08x %08x\n",
+                 r, ((uint32_t *)buf)[2], ((uint32_t *)buf)[4], ((uint32_t *)buf)[5]);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+
+        FSDB_REOPEN();
+        r = fpc_send_pkt(h, base, buf, fdq.fd, 0xb, 8, 5, NULL, 0);
+        snprintf(ln, sizeof(ln), "== fsdb count3 rc=%d st=%08x cnt=%08x id0=%08x\n",
+                 r, ((uint32_t *)buf)[2], ((uint32_t *)buf)[3], ((uint32_t *)buf)[4]);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+
+        {
+            uint8_t img[0x2a00];
+            memset(img, 0x33, sizeof(img));
+            r = fpc_send_pkt(h, base, buf, fdq.fd, 6, 4, 0x2a00, img, 0x2a00);
+            snprintf(ln, sizeof(ln), "== fsdb inject_eq rc=%d st=%08x\n",
+                     r, ((uint32_t *)buf)[2]);
+            fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+            r = fpc_send_pkt(h, base, buf, fdq.fd, 6, 4, 0x2a01, img, 0x2a00);
+            snprintf(ln, sizeof(ln), "== fsdb inject_neq rc=%d st=%08x\n",
+                     r, ((uint32_t *)buf)[2]);
+            fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        }
+        unlink(p1); unlink(p3);
+#undef FSDB_REOPEN
+    }
+out:
+    if (h) QSEECom_shutdown_app(&h);
+    munmap(buf, 0x3000);
+    close(fdq.fd);
+    close(ion);
+}
+
 /* Legacy keymaster v0 (cmd 1..4 -> handler 0x1745c). The handler takes
  * (u32@+4, u32@+8) as the physical address and length of a registered
  * buffer. The userspace lib attaches to the already-loaded keymaster app
@@ -4691,6 +4842,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--fpc-realgrab-loop")) g_fpc_realgrab_loop = 1;
         else if (!strcmp(argv[i], "--fpc-seedimg")) g_fpc_seedimg = 1;
         else if (!strcmp(argv[i], "--fpc-oversize")) g_fpc_oversize = 1;
+        else if (!strcmp(argv[i], "--fpc-fsdb")) g_fpc_fsdb = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--seq") && i + 1 < argc) g_seq = argv[++i];
@@ -4792,6 +4944,20 @@ int main(int argc, char **argv) {
         fprintf(fo, "== fpc-realgrab%s uid=%d pid=%d\n",
                 g_fpc_realgrab_loop ? "-loop" : "", getuid(), getpid());
         fpc_realgrab_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
+
+    /* fpctzapp fs group live test (store/load/tamper). */
+    if (g_fpc_fsdb) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_inj_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== fpc-fsdb uid=%d pid=%d\n", getuid(), getpid());
+        fpc_fsdb_probe(fo);
         fclose(fo);
         sync();
         return 0;
