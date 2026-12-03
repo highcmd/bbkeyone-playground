@@ -668,3 +668,26 @@ Static analysis corrected the earlier lead (tz-survey/night notes):
   from partitions (not only the dynamic loader), the exact image auth
   block/OUs, and a benign self-signed TA proof plan with a stock-image
   recovery path. No device actions yet.
+
+## P4 cross-check (Gemini conceptual model) - permissive inference NOT established
+
+- Conceptual QSEE design: apps_root_cert_index 0 is the primary/root
+  slot (MRC/devcfg), not a "disabled" sentinel. The image-embedded
+  X.509 chain is untrusted input and must resolve to a QFPROM/MRC/
+  devcfg anchor. use_root_of_trust_only=1 forces the fused root;
+  =0 allows devcfg sec_app_roots_of_trust. DEBUG=2 is production-valid
+  (disable debug override), not a test marker; test chains fail on the
+  root anchor, not on DEBUG.
+- Therefore "the shipped TAs have distinct self-signed roots and load"
+  does not by itself prove a permissive policy: index 0 may still be
+  anchored by the default/fused root or by an allowlist (the baked-in
+  keys/digests/MRC). The devcfg image lacks the RoT policy keys, but
+  the default values of the parser remain unknown.
+- P4 is downgraded from "likely permissive" to UNRESOLVED. Follow-up
+  static work running: parser defaults, whether the index-0 skip is
+  only the QFPROM index cross-check vs the root check, re-extraction
+  of keymaster/lksecapp/TZ roots and any common root/allowlist/MRC,
+  and the real TA-image verifier path for partition-loaded TAs.
+- A decisive empirical test (self-signed benign TA) needs a persistent
+  TA-partition write and explicit owner approval; recovery via the
+  stock autoloader exists.
