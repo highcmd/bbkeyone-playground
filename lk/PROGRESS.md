@@ -494,3 +494,47 @@ This proves the memcpy is reached and the canary is what stops it.
 - Device state after the candidate test: LK wedged (watchdog
   re-enumerated 0fca:8040 as device 056, but fastboot does not
   answer). A power cycle is needed; no eMMC/fuse writes were made.
+
+## Offline synthesis 2026-12-03: P3 (RTAS oracle) closed; P1 next
+
+Two independent offline analyses of the RTAS crypto were run.
+
+### pcauthtool (host side, DWARF symbols)
+- msg_dev_rtas_chal_pc_t = {header(8), rtas_chal[512], rtas_chal_len u32}
+  (524 B); msg_pc_rtas_chal_dev_t = {header, status i32, rtas_resp[512],
+  rtas_resp_len=512} (528 B).
+- BBAuthDecryptRtasBlob2 is a **network client**: TCP to
+  rtasinsidebb.rim.net:16415, NTLMSSP login with the user's RTAS
+  username/password, sends the 0x2004 blob, relays the server payload
+  into the 0x2005 rtas_resp. No host-side crypto on the blob; the RTAS
+  server performs the private-key operation.
+- 0x2005 wire body: u16 len1, u16 len2, block1, DER signature; LK
+  verifies SHA-512(block1) with ECDSA P-521 under the image key blob.
+- The 136-byte type-4 blob is the RTAS **public** key
+  (0x04||X||Y, pad); pcauthtool contains no copy of it.
+- Verdict: possession of the image blob does not allow forging; the
+  private key is server-side. Replay is a separate weakness: the
+  verifiers do not bind block1 to the 0x2004 nonce, so a captured
+  legitimately-signed NVSIG 0x2005 could be replayed (even across
+  units). We have no such response, and contacting the RTAS server is
+  out of scope.
+
+### LK crypto agent (conflicting)
+- Found ECDSA P-521 + SHA-512 (error string "Failed to Verify ECDSA
+  signature" 0x8f6e53b0), and argued the blob carries private material
+  because 0x8f66fe44 accepts it directly as the signing key.
+- Resolved against the oracle theory by the wire evidence: the 0x2004
+  "signature" element is only 99-107 B and variable, while a P-521 DER
+  signature is ~139-141 B; the builder consumes 128 B of fresh entropy
+  (ECIES ephemeral key), and pcauthtool forwards the blob to a server
+  that must decrypt it. The "sign" API is ECIES encrypt-to-server; the
+  blob is the server public key. The same blob verifies the server's
+  ECDSA response (public-key use).
+
+### Consequence
+- P3 cannot forge RTAS tokens. The only P3 residue is nonce-unbound
+  replay, which needs a captured server-signed response we do not
+  have (and obtaining one via the vendor service is not authorized).
+- Next: P1 = QSEE external-ELF loader verify->copy double-fetch
+  (analysis running); P2 = keymaster 0x10c / lksecapp bounds as backup.
+  The persistent target remains FACTORY_MODE in RPMB record 2012.
