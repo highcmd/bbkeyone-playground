@@ -116,6 +116,7 @@ def main():
     ap.add_argument("--ep-out", type=lambda s: int(s, 0), default=EP_OUT)
     ap.add_argument("--raw-hex", default=None)
     ap.add_argument("--reads", type=int, default=2)
+    ap.add_argument("--wait-first", action="store_true")
     a = ap.parse_args()
     EP_IN, EP_OUT = a.ep_in, a.ep_out
     if a.bytes > MAX_BYTES:
@@ -143,6 +144,9 @@ def main():
             print(f"getvar rc={rc} resp={got!r}")
             return
         if a.raw_hex:
+            if a.wait_first:
+                rc, d = inn(h, 1024, 10000)
+                print(f"wait-in rc={rc} n={len(d)} head={d[:64].hex()}")
             data = bytes.fromhex(a.raw_hex.replace(" ", ""))
             rc, tx = out(h, data, timeout=3000)
             print(f"raw out rc={rc} tx={tx} len={len(data)}")

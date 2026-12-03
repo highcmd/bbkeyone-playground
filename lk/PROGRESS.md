@@ -267,6 +267,27 @@ The challenge flow is host-initiated but gated on `state[0] != 0`:
   an active device-password/event handshake (`state[0]=1`); likely
   unreachable on this no-device-password unit without provisioning a
   password or replaying the pcauthtool 0x1010 exchange.
+
+### Password handshake captured + 0x2005 live attempt (2026-12-03)
+
+Owner set a screen-lock password ("<redacted>"), which activates the AuthBoot
+password flow on this unit. Captured the full exchange:
+- host `oem enable-usb-reset` (type 1) -> LK sends a **32-byte 0x2002
+  challenge** on EP2 IN: cookie `0xbba78701`, type 0x2002, zeros
+  (+8), `0x0a`, `0x1388`, 16-byte nonce;
+- pcauthtool responds with a **72-byte 0x2003** message: cookie, type
+  0x2003, 64-byte password hash (gdb capture, EP2 OUT);
+- LK handler 0x8f63b6c0 copies a **fixed 64 B** from msg+8 to sp+0x24c
+  and verifies via 0x8f63fefc; no length bug there.
+- `fb_raw.py` gained `--wait-first`: claim interface 1, block on EP2 IN,
+  then send a raw message. Live attempt: waited for the 0x2002
+  challenge, then sent a 528-byte 0x2005 with `r7=500`. The LK dropped
+  USB and the device rebooted to Android; it is now at the lock screen
+  (USB 0fca:8041, adb returns only after the owner unlocks).
+- Ambiguity: the reset may be the 0x2005 slot copy/overflow, or the
+  `oem enable-usb-reset`/auth-timeout path (the command name itself
+  suggests a USB reset). Repeat with a benign type-1 command (e.g.
+  `oem parthash:` / `oem led:`) to isolate.
 The interesting parsers are 0x2000 (device-info request, 0x8f63b72c),
 0x2005 (password response, 0x8f63cbc0 / "Invalid password response
 size" 0x8f6e1210), and 0x1014. Look for a length field copied into a
