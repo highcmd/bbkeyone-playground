@@ -3610,7 +3610,7 @@ static void fpc_fuzzimg_probe(FILE *o)
         uint32_t blen = *(uint32_t *)((char *)h + 8);
         if (!base || blen < 0x80) { QSEECom_shutdown_app(&h); break; }
         uint8_t img[0x2a00];
-        uint32_t seed = 0x9e3779b9u ^ (uint32_t)(v * 2654435761u);
+        uint32_t seed = (0x9e3779b9u ^ ((uint32_t)getpid() * 2654435761u)) ^ (uint32_t)(v * 2246822519u);
         int period = 4 + (int)(seed % 21);
         int amp = 10 + (int)((seed >> 5) % 111);
         int orient = (int)((seed >> 9) & 3);
@@ -3757,7 +3757,7 @@ static void fpc_identify_probe(FILE *o)
         fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
         for (int v = 0; v < 120; v++) {
             uint8_t img[0x2a00];
-            uint32_t seed = 0x85ebca6bu ^ (uint32_t)(v * 2654435761u);
+            uint32_t seed = (0x85ebca6bu ^ ((uint32_t)getpid() * 2654435761u)) ^ (uint32_t)(v * 2246822519u);
             int kind = (seed >> 4) % 10;
             fpc_mk_raster(kind, img);
             if (v % 7 == 0) {
