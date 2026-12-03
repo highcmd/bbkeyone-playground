@@ -58,6 +58,7 @@ static int g_tries = 4;
 static int g_dmesg_after;
 static int g_probe;
 static int g_fuzz;
+static int g_fpc;
 static int g_net_fd = -1;
 static const char *g_seq;
 static const char *g_go_path = "/data/local/tmp/root_go";
@@ -3328,6 +3329,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--dmesg-after")) g_dmesg_after = 1;
         else if (!strcmp(argv[i], "--probe")) g_probe = 1;
         else if (!strcmp(argv[i], "--fuzz")) g_fuzz = 1;
+        else if (!strcmp(argv[i], "--fpc")) g_fpc = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--seq") && i + 1 < argc) g_seq = argv[++i];
@@ -3418,6 +3420,21 @@ int main(int argc, char **argv) {
     maybe_start_kmsg();
     if (g_km_inline || g_km_ion) ion_snapshot();
     setenforce0();
+
+    /* Dedicated safe fpctzapp session: run only the fpc probes (gated by
+       /data/local/tmp/hfpc_on) and exit; no keymaster fuzz phases. */
+    if (g_fpc) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== fpc uid=%d pid=%d\n", getuid(), getpid());
+        fpc_real_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
 
     void *dev = mmap(NULL, DEV_SIZE, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
