@@ -401,3 +401,51 @@ still present.
    512-B stack `out` (the memcpy at 0x8f65c09c).
 4. Retest 0x2005 r7=500 against a genuine 0x1012/0x2004 AUTHBOOT slot
    to confirm the verifier rejects it without crashing.
+
+## RTAS verifier stack overflow CONFIRMED (2026-12-03)
+
+The 0x2005 heap path reaches a host-controlled stack memcpy in
+`0x8f65b85c` after a genuine 0x1016 NVSIG challenge. No RTAS secret is
+needed to get there; the parser chain is purely syntactic:
+
+### Response format accepted by 0x8f65c750
+- Outer block (0x8f65c1d0): `u16 len1, u16 len2` at msg+0xc; requires
+  `len1+len2+4 == r7`; block1 at msg+0x10, block2 at msg+0x10+len1.
+- block1 is the custom **LTV** format of 0x8f65ba3c: length first, then
+  tag, then data. The caller requires top-level elements with tag 5 and
+  tag 6. Minimal accepted block1: `00 05 00 06` (two empty elements).
+- block2 is parsed by hand as `30 81 (len2-3) 02 sl <sl bytes> 02 r4
+  <r4 bytes>`; requires the first byte `0x30`, second `0x81`, third
+  `len2-3`, then `0x02`, `sl`, and `len2 == sl+7+r4`.
+- 0x8f66fad0 hashes block1 (vtable call 0x8f6c43b0 with out len 0x40,
+  SHA-512); the 64-byte digest is compared against the signature.
+- block2's two INTEGERs are copied into 136-byte stack buffers at
+  sp+0x4c and sp+0x90; the first memcpy uses the host-controlled `sl`
+  with NO bound (only `len2 >= sl+5`), so `sl > 136` overflows the
+  canary and saved registers (max sl ~251 with a consistent len2).
+- The signature is then verified by 0x8f66fb7c (ECDSA P-521: 136-byte
+  key = 2 x 68-byte coordinates; 64-byte hash). Verification failure is
+  irrelevant: the copy happens first.
+
+### Dynamic confirmation (canary probe)
+After a 0x2000 session and a valid small 0x1016 (state+0x75c=1, heap
+context initialized), a 0x2005 with block1 `00 05 00 06`, block2
+`sl=140`, and bytes 136..139 = 0xFFFFFFFF:
+- the device wedged exactly as when `__stack_chk_fail` loops (`b .`) —
+  fastboot loop dead, USB transfers time out, device still enumerated;
+- USBDEVFS_RESET ioctl now blocks too (dead LK); a power cycle is
+  needed.
+This proves the memcpy is reached and the canary is what stops it.
+
+### Next
+1. After a power cycle, repeat with `sl=140`, canary bytes 0x00000000.
+   If LK stays responsive, the guard global 0x8f7d1034 is zero (BSS,
+   never initialized) and we can control saved registers/return.
+   If it hangs, the guard is nonzero and an info leak is required.
+2. If the guard is zero: `sl=~160` overwrites saved r4..pc (frame at
+   sp+0xdc..0xfc, lr at sp+0xfc) and returns into LK with a controlled
+   PC. Watch the stack layout: canary at sp+0xd4, saved regs start
+   sp+0xdc, return address at sp+0xfc (0x8f65b85c's own frame).
+3. Tooling: `lk/tools/rtas_probe.py` (0x2000 + 0x1016 + crafted 0x2005
+   + timing ping). Note stdout buffering hid the progress when the
+   device wedges; use flush=True or unbuffered (-u) next time.
