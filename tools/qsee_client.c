@@ -70,6 +70,7 @@ static int g_gx2;
 static int g_gx3;
 static int g_gx4;
 static int g_fpc_fuzzimg;
+static int g_cpfw;
 static int g_net_fd = -1;
 static const char *g_seq;
 static const char *g_go_path = "/data/local/tmp/root_go";
@@ -3659,6 +3660,54 @@ static void fpc_fuzzimg_probe(FILE *o)
     close(ion);
 }
 
+/* Copy the device's goodix/fpc TA images from /firmware/image to
+ * /data/local/tmp/gxdev for host comparison with the firmware
+ * artifacts. Needs root (the exploit window); SELinux is permissive at
+ * that point. Gated by --cpfw. */
+static void cpfw_probe(FILE *o)
+{
+    char ln[256];
+    mkdir("/data/local/tmp/gxdev", 0777);
+    DIR *d = opendir("/firmware/image");
+    if (!d) {
+        snprintf(ln, sizeof(ln), "== cpfw opendir errno=%d\n", errno);
+        fprintf(o, "%s", ln); net_line(ln); return;
+    }
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, "goodix", 6) != 0 &&
+            strncmp(e->d_name, "fpctz", 5) != 0 &&
+            strncmp(e->d_name, "fpc", 3) != 0)
+            continue;
+        char src[256], dst[256];
+        snprintf(src, sizeof(src), "/firmware/image/%s", e->d_name);
+        snprintf(dst, sizeof(dst), "/data/local/tmp/gxdev/%s", e->d_name);
+        int fd = open(src, O_RDONLY);
+        if (fd < 0) {
+            snprintf(ln, sizeof(ln), "== cpfw %s open errno=%d\n", e->d_name, errno);
+            fprintf(o, "%s", ln); net_line(ln); fflush(o); continue;
+        }
+        int od = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (od < 0) {
+            close(fd);
+            snprintf(ln, sizeof(ln), "== cpfw %s create errno=%d\n", e->d_name, errno);
+            fprintf(o, "%s", ln); net_line(ln); fflush(o); continue;
+        }
+        char b[65536];
+        ssize_t n;
+        long total = 0;
+        while ((n = read(fd, b, sizeof(b))) > 0) {
+            if (write(od, b, (size_t)n) != n) break;
+            total += n;
+        }
+        close(fd);
+        close(od);
+        snprintf(ln, sizeof(ln), "== cpfw %s size=%ld\n", e->d_name, total);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+    }
+    closedir(d);
+}
+
 /* Legacy keymaster v0 (cmd 1..4 -> handler 0x1745c). The handler takes
  * (u32@+4, u32@+8) as the physical address and length of a registered
  * buffer. The userspace lib attaches to the already-loaded keymaster app
@@ -4245,6 +4294,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--gx3")) g_gx3 = 1;
         else if (!strcmp(argv[i], "--gx4")) g_gx4 = 1;
         else if (!strcmp(argv[i], "--fpc-fuzzimg")) g_fpc_fuzzimg = 1;
+        else if (!strcmp(argv[i], "--cpfw")) g_cpfw = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--seq") && i + 1 < argc) g_seq = argv[++i];
@@ -4335,6 +4385,20 @@ int main(int argc, char **argv) {
     maybe_start_kmsg();
     if (g_km_inline || g_km_ion) ion_snapshot();
     setenforce0();
+
+    /* Copy device TA images for host comparison (root window). */
+    if (g_cpfw) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_enr_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== cpfw uid=%d pid=%d\n", getuid(), getpid());
+        cpfw_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
 
     /* fpctzapp image-parser fuzz. */
     if (g_fpc_fuzzimg) {
