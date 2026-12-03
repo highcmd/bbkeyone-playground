@@ -254,6 +254,19 @@ The challenge flow is host-initiated but gated on `state[0] != 0`:
 - next: find who sets `state[0]` (connection/event), or capture the full
   pcauthtool message sequence (it drives 0x1010/0x1012 correctly) and
   replay it; then resend the oversized 0x2005.
+- **`state[0]` setter found:** the only non-zero store is `0x8f63b908`
+  (`strb r3,[sp,#0x238]`) in the shared 0x2001 response path:
+  `0x8f63b800` builds a 0x2001 (548 B) message, `0x8f63b3e0` sends it;
+  on success `0x8f63b8fc` calls the reset `0x8f63b2f0` and then sets
+  `state[0]=1`. This path is reached from the **0x1010 EVENT.PASSWORD**
+  handler after `0x8f63f890` returns the right device-event state
+  (0/1/2), i.e. it depends on a TEE/device password event ("No password
+  set" 0x8f6e19ec on this unit). Our 0x1010/0x1012 attempts did not
+  reach it, so the 0x2005 slot copy stayed gated.
+- Conclusion so far: 0x2005 is a genuine length/copy overflow but needs
+  an active device-password/event handshake (`state[0]=1`); likely
+  unreachable on this no-device-password unit without provisioning a
+  password or replaying the pcauthtool 0x1010 exchange.
 The interesting parsers are 0x2000 (device-info request, 0x8f63b72c),
 0x2005 (password response, 0x8f63cbc0 / "Invalid password response
 size" 0x8f6e1210), and 0x1014. Look for a length field copied into a
