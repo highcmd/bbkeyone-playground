@@ -89,5 +89,5 @@ timeout 30 adb pull /data/local/tmp/fpc_client.log /tmp/fpc_client.log >/dev/nul
 echo "=== host fpc logs ==="
 ls -l /tmp/fpc_*.txt /tmp/fpc_client.log 2>/dev/null
 echo "=== fpc_session end $(date) ==="
-ls /tmp/fpc_*.txt >/dev/null 2>&1 && exit 0
+ls /tmp/fpc_[0-9]*.txt >/dev/null 2>&1 && exit 0
 exit 6
