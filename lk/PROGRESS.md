@@ -538,3 +538,25 @@ Two independent offline analyses of the RTAS crypto were run.
 - Next: P1 = QSEE external-ELF loader verify->copy double-fetch
   (analysis running); P2 = keymaster 0x10c / lksecapp bounds as backup.
   The persistent target remains FACTORY_MODE in RPMB record 2012.
+
+## P1 offline: external-ELF ioctl does not reach the double-fetch
+
+Static analysis corrected the earlier lead (tz-survey/night notes):
+- `QSEECOM_IOCTL_LOAD_EXTERNAL_ELF_REQ` 0xC054970D -> qseecom_load_external_elf
+  -> SMC 0x32000301 -> handler 0x8658270c -> 0x8659187c -> **0x8658f140**.
+- 0x8658f140 copies the ELF header/mdt and each segment into TZ buffers
+  and then verifies the TZ copies (0x8658ecd4, 0x8658ee78/0x8658ee90,
+  0x8658f0f4). It never calls 0x865a0f08. The old 0/27 APP_START race
+  result is explained by copy-before-verify; the external-ELF variant
+  enters the same core and offers no new surface.
+- The real verify->copy double fetch is 0x865a0f08: SSD verify at
+  0x865a1110, QSEE_Dynamic verify at 0x865a11bc, then memcpy at
+  0x8659de04 into 0x866f8000. Its trigger is the keystore TA-on-demand
+  path SMC 0x32000501 (TZ_OS_KS_GEN_KEY_ID; CREATE_KEY ioctl 0xC0549711,
+  qseecom.c:772-791), and the image is supplied by an NS listener into
+  a registered BUF_RW buffer (table 0x86615d28, getter 0x86580500, NS
+  client 0x866166e0), not by the ioctl caller.
+- Feasibility is therefore listener-buffer ownership + a short
+  post-verify window, not a caller-ION race. Follow-up static work:
+  listener identity/registration uniqueness (__qseecom_is_svc_unique),
+  0x865a156c gates, and CREATE_KEY reachability. No device action.
