@@ -691,3 +691,43 @@ Static analysis corrected the earlier lead (tz-survey/night notes):
 - A decisive empirical test (self-signed benign TA) needs a persistent
   TA-partition write and explicit owner approval; recovery via the
   stock autoloader exists.
+
+## P4 resolved: strict fused TA anchor; no self-signed TA path
+
+- apps_root_cert_index/msa_root_cert_index default to 0 when absent
+  from devcfg; 0x86592480 is only a config-index vs QFPROM-index
+  consistency check. idx 0 skips that cross-check
+  (0x8659252c/0x865925b0), not root verification.
+- The anchor is selected by get_oem_pk_hash 0x865d4178: if the
+  per-index fuse flag is set, it reads the fused 0x20-byte hash from
+  QFPROM 0xA41E0..0xA41FF; otherwise a built-in default hash table
+  (0x865f7699). The fused value equals SHA-256 of the BlackBerry
+  production "BB Root CA (secure)" DER:
+  6ee34c87a44d9a912b05744f511049540123b086ab6937d734b5bef70a5fc663.
+- Runtime keymaster is the aboot-embedded image; its root DER hash is
+  byte-identical to the fused value. The p13/p14 test-chain images have
+  distinct roots and are not the runtime-verified images. DEBUG=2 is
+  present in the production BlackBerry chain, so it is production-valid
+  and not a test bypass. use_root_of_trust_only and
+  sec_app_roots_of_trust are absent from devcfg but do not disable the
+  fused-hash path.
+- A self-signed custom TA is rejected by the anchored verifier. The
+  APP_START handler 0x86581694 -> 0x8658f140 is the partition/dynamic
+  image parser; the auth-entry/OU parser 0x865d2ca8 calls
+  get_oem_pk_hash at 0x865d3078 and compares cert/segment hashes.
+- The only signing-independent avenue is the 0x865a0f08 verify->copy
+  double fetch, but P1 showed its one-shot is consumed by vold at
+  boot; no pre-unlock primitive exists.
+
+### Offline conclusion (2026-12-03)
+With the available primitives on this production-fused ABT975 unit:
+- P3 RTAS: no signing oracle; forging needs the vendor private key.
+- P2 keymaster/lksecapp: no write primitive (read-only OOB, fuse-gated).
+- P1 keystore double-fetch: boot-consumed one-shot, not reachable
+  post-boot.
+- P4 TA trust: strict fused BlackBerry root; no self-signed TA.
+No reachable path to bootloader unlock or a persistent boot-verification
+bypass was found. Root remains per-boot (KGSL/GhostLock). Remaining
+theoretical avenues: a genuine TEE code-exec bug in a parsed surface not
+yet fuzzed, a pre-unlock/early-boot compromise, or vendor-signed
+artifacts (RTAS response / EDL Firehose) that are not available.
