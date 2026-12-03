@@ -61,6 +61,7 @@ static int g_fuzz;
 static int g_fpc;
 static int g_fpc_inject;
 static int g_fpc_enrol;
+static int g_fpc_var;
 static int g_net_fd = -1;
 static const char *g_seq;
 static const char *g_go_path = "/data/local/tmp/root_go";
@@ -2949,6 +2950,143 @@ out:
     close(ion);
 }
 
+/* One fpctzapp modified-cmd exchange with an optional payload. */
+static int fpc_send_pkt(struct QSEECom_handle *h, uint8_t *base, uint8_t *buf,
+                        int ionfd, uint32_t group, uint32_t sub,
+                        uint32_t size, const uint8_t *payload, uint32_t plen)
+{
+    memset(buf, 0, 0x3000);
+    put32(buf, 0, group); put32(buf, 4, sub); put32(buf, 8, 0);
+    put32(buf, 0xc, size);
+    if (payload && plen) {
+        if (plen > 0x2ff0) plen = 0x2ff0;
+        memcpy(buf + 0x10, payload, plen);
+    }
+    memset(base, 0, 0x80);
+    put32(base, 0, 0x3000);
+    struct qsee_ion_fd ifd[4];
+    memset(ifd, 0, sizeof(ifd));
+    ifd[0].fd = ionfd; ifd[0].off = 4;
+    errno = 0; send_alarmed = 0; alarm(8);
+    int rc = QSEECom_send_modified_cmd(h, base, 0x40, base + 0x40, 0x40, ifd);
+    alarm(0);
+    return rc;
+}
+
+static void fpc_mk_raster(int kind, uint8_t *img)
+{
+    uint32_t x, y, i;
+    for (i = 0; i < 0x2a00; i++) {
+        x = i % 56; y = i / 56;
+        switch (kind) {
+        case 0: /* checker 4x4 */
+            img[i] = (uint8_t)(((x / 4 + y / 4) & 1) ? 0x80 : 0x20);
+            img[i] = (uint8_t)(img[i] + (uint8_t)(y >> 3));
+            break;
+        case 1: /* horizontal bars, period 8 */
+            img[i] = (uint8_t)(((y / 4) & 1) ? 0xc8 : 0x3c);
+            break;
+        case 2: /* vertical bars, period 8 */
+            img[i] = (uint8_t)(((x / 4) & 1) ? 0xc8 : 0x3c);
+            break;
+        case 3: /* diagonal bars */
+            img[i] = (uint8_t)((((x + y) / 6) & 1) ? 0xc8 : 0x3c);
+            break;
+        case 4: /* vertical gradient */
+            img[i] = (uint8_t)(0x20 + (y * 0xbf) / 191);
+            break;
+        case 5: { /* LCG noise */
+            static uint32_t s = 0x1234567;
+            s = s * 1103515245u + 12345u;
+            img[i] = (uint8_t)(s >> 16);
+            break;
+        }
+        case 6: img[i] = 0x00; break;
+        case 7: img[i] = 0xff; break;
+        case 8: /* triangle ridges ~period 14, horizontal */
+            img[i] = (uint8_t)((y % 14) < 7 ? 0xd8 : 0x28);
+            break;
+        case 9: /* triangle ridges ~period 10, vertical, amplitude modulated */
+            img[i] = (uint8_t)(((x % 10) < 5 ? 0xd0 : 0x30)
+                               + (uint8_t)((y / 24) * 4));
+            break;
+        default: img[i] = 0x80; break;
+        }
+    }
+}
+
+/* Enrolment variants in one session: for each raster, a fresh TA
+ * session: begin_enrol -> inject -> qualify -> enrol. RAM-only; no
+ * end_enrol / DB write. Logs statuses for each variant. */
+static void fpc_enrol_var_probe(FILE *o)
+{
+    static const char *names[] = {
+        "checker", "hbar", "vbar", "diag", "grad", "noise",
+        "zero", "ff", "ridgeH", "ridgeV",
+    };
+    char ln[256];
+    int ion = open("/dev/ion", O_RDWR);
+    if (ion < 0) {
+        snprintf(ln, sizeof(ln), "== fvar ion errno=%d\n", errno);
+        fprintf(o, "%s", ln); net_line(ln); return;
+    }
+    struct ion_alloc_q ad;
+    memset(&ad, 0, sizeof(ad));
+    ad.len = 0x3000; ad.align = 0x1000; ad.heap_mask = 0x8000000;
+    if (ioctl(ion, ION_IOC_ALLOC_, &ad) != 0) {
+        snprintf(ln, sizeof(ln), "== fvar alloc errno=%d\n", errno);
+        fprintf(o, "%s", ln); net_line(ln); close(ion); return;
+    }
+    struct ion_fd_q fdq = { ad.handle, -1 };
+    if (ioctl(ion, ION_IOC_MAP_, &fdq) != 0) {
+        snprintf(ln, sizeof(ln), "== fvar map errno=%d\n", errno);
+        fprintf(o, "%s", ln); net_line(ln); close(ion); return;
+    }
+    uint8_t *buf = mmap(NULL, 0x3000, PROT_READ | PROT_WRITE, MAP_SHARED, fdq.fd, 0);
+    if (buf == MAP_FAILED) {
+        snprintf(ln, sizeof(ln), "== fvar mmap errno=%d\n", errno);
+        fprintf(o, "%s", ln); net_line(ln); close(fdq.fd); close(ion); return;
+    }
+    for (int v = 0; v < (int)(sizeof(names) / sizeof(names[0])); v++) {
+        struct QSEECom_handle *h = NULL;
+        int sr = QSEECom_start_app(&h, "/firmware/image", "fpctzapp", 0x80);
+        if (sr != 0 || !h) {
+            snprintf(ln, sizeof(ln), "== fvar %s start=%d\n", names[v], sr);
+            fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+            continue;
+        }
+        uint8_t *base = *(uint8_t **)h;
+        uint32_t blen = *(uint32_t *)((char *)h + 8);
+        if (!base || blen < 0x80) {
+            QSEECom_shutdown_app(&h);
+            continue;
+        }
+        uint8_t img[0x2a00];
+        fpc_mk_raster(v, img);
+        int rb = fpc_send_pkt(h, base, buf, fdq.fd, 0xb, 0, 0, NULL, 0);
+        uint32_t bst = ((uint32_t *)buf)[2];
+        int ri = fpc_send_pkt(h, base, buf, fdq.fd, 6, 4, 0x2a00, img, 0x2a00);
+        uint32_t ist = ((uint32_t *)buf)[2];
+        int rq = fpc_send_pkt(h, base, buf, fdq.fd, 0xb, 4, 0, NULL, 0);
+        uint32_t qst = ((uint32_t *)buf)[2];
+        int re = fpc_send_pkt(h, base, buf, fdq.fd, 0xb, 1, 0, NULL, 0);
+        uint32_t est = ((uint32_t *)buf)[2];
+        snprintf(ln, sizeof(ln),
+                 "== fvar %s begin=%d:%08x inj=%d:%08x qual=%d:%08x enrol=%d:%08x\n",
+                 names[v], rb, bst, ri, ist, rq, qst, re, est);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        QSEECom_shutdown_app(&h);
+        if (send_alarmed) {
+            snprintf(ln, sizeof(ln), "== fvar %s ALARM, stopping\n", names[v]);
+            fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+            break;
+        }
+    }
+    munmap(buf, 0x3000);
+    close(fdq.fd);
+    close(ion);
+}
+
 /* Legacy keymaster v0 (cmd 1..4 -> handler 0x1745c). The handler takes
  * (u32@+4, u32@+8) as the physical address and length of a registered
  * buffer. The userspace lib attaches to the already-loaded keymaster app
@@ -3526,6 +3664,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--fpc")) g_fpc = 1;
         else if (!strcmp(argv[i], "--fpc-inject")) g_fpc_inject = 1;
         else if (!strcmp(argv[i], "--fpc-enrol")) g_fpc_enrol = 1;
+        else if (!strcmp(argv[i], "--fpc-enrol-var")) g_fpc_var = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--seq") && i + 1 < argc) g_seq = argv[++i];
@@ -3616,6 +3755,20 @@ int main(int argc, char **argv) {
     maybe_start_kmsg();
     if (g_km_inline || g_km_ion) ion_snapshot();
     setenforce0();
+
+    /* Enrolment variants: each raster in a fresh TA session. */
+    if (g_fpc_var) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_enr_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== fpc-enrol-var uid=%d pid=%d\n", getuid(), getpid());
+        fpc_enrol_var_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
 
     /* Sensor-free enrolment step: begin_enrol -> inject -> enrol,
        RAM-only (no end_enrol, no DB write). */
