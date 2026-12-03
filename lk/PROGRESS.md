@@ -611,3 +611,28 @@ Static analysis corrected the earlier lead (tz-survey/night notes):
 - Consequence: P2 is not a code-exec path. P1 (keystore double-fetch,
   pending boot-flag analysis) and P4 (TA trust policy / SecTools test
   chain) remain.
+
+## P1 closed: vold consumes the SSD load one-shot at every unlock
+
+- Correction: CREATE_KEY is 0xC0249711 (struct 0x24), UPDATE
+  0xC0449718, WIPE 0xC0089712; the kernel dispatch is by these macros.
+- Boot is FDE + ICE (fstab forceencrypt on metadata; CONFIG ICE on;
+  sdcc1_ice/sdhc_1 enabled). vold in post-fs-data calls
+  set_hw_device_encryption_key (libcryptfs_hw) for the "aes-xts" key,
+  which waits for sys.listeners.registered and issues 0xC0249711
+  (QSEOS_GENERATE_KEY 0x11) -> SMC 0x32000501 -> 0x865a156c ->
+  0x865a0f08. This happens on every unlock, before zygote/framework
+  and before any GhostLock root window.
+- Flag writers are only inside 0x865a0f08: 0x8659ddd4 sets +0x18=1;
+  0x8659ddec clears it only on failure (and a separate SSD context on
+  SSD failure). No unload/teardown clears 0x866176b0; the context is
+  zero in the image and starts 0 each cold boot.
+- Therefore a normal boot sets the flag permanently; a post-boot
+  CREATE_KEY/keystore op is a no-op and the listener-takeover race is
+  dead. A pre-unlock window would require compromising init/keymaster
+  HAL/qseecomd/vold before the first key op; not reachable with the
+  current post-boot KGSL/GhostLock primitives.
+- Optional dynamic confirmation (when booted): issue CREATE_KEY from
+  root and check that qseecomd's 0x3000 listener gets no 0x202. Static
+  evidence already makes this expected.
+- Remaining offline lead: P4 (TA trust anchor / SecTools test chain).
