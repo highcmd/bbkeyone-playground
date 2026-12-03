@@ -2549,13 +2549,17 @@ static void fpc_real_probe(FILE *o)
         /* {word0, word1} as stored in ION[0]/ION[4]. Values decoded from the
          * HAL's fpc_tee_* packet stores (the u64 is {word0 | word1<<32}).
          * Identify is last: it may start a capture and block on the sensor. */
+        /* SAFE allowlist only (dispatcher map 2026-12-03): no
+           begin_enrol/identify/delete/load_empty_db/set_active. */
         static const uint32_t pr[][2] = {
-            {0xb, 0}, /* get_template_db_id (also begin_enrol) */
-            {0xb, 8}, /* get_finger_ids */
-            {6, 3},   /* get_sensor_info */
-            {3, 2},   /* get_enrol_challenge */
-            {3, 4},   /* get_auth_result */
-            {0xb, 3}, /* identify - last, may capture/block */
+            {0xb, 11}, /* get_template_db_id (safe) */
+            {0xb, 8},  /* get_template_ids (safe with empty DB) */
+            {0xb, 6},  /* unknown sub -> safe negative oracle (-1) */
+            {6, 3},    /* get_sensor_info */
+            {9, 4},    /* kpi build info */
+            {0xc, 0},  /* common no-op */
+            {3, 2},    /* get_enrol_challenge (read-only) */
+            {3, 4},    /* get_auth_result (read-only) */
         };
         for (size_t i = 0; i < sizeof(pr) / sizeof(pr[0]); i++) {
             memset(buf, 0, 0x1000);
@@ -2633,6 +2637,31 @@ static void fpc_real_probe(FILE *o)
                          big[ci], rc, iw[2], rw[0]);
                 fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
             }
+            /* Declared-length trust test (gated): the TA uses sbuf[0] as
+               the packet size and does not cross-check the real ION
+               allocation. Safe handlers only; one value at a time. */
+            if (fz) {
+                static const uint32_t decl[] = { 8, 0x28, 0x1000, 0x100000, 0xffffffffu };
+                static const uint32_t sg[][2] = { {0xc,0}, {0x9,4}, {0x6,3}, {0xb,11} };
+                for (size_t di = 0; di < sizeof(decl) / sizeof(decl[0]); di++)
+                for (size_t si = 0; si < sizeof(sg) / sizeof(sg[0]); si++) {
+                    memset(buf, 0, 0x1000);
+                    put32(buf, 0, sg[si][0]); put32(buf, 4, sg[si][1]);
+                    memset(base, 0, 0x80);
+                    put32(base, 0, decl[di]);
+                    struct qsee_ion_fd ifd[4];
+                    memset(ifd, 0, sizeof(ifd));
+                    ifd[0].fd = fdq.fd; ifd[0].off = 4;
+                    errno = 0; send_alarmed = 0; alarm(8);
+                    int rc = QSEECom_send_modified_cmd(h, base, 0x40, base + 0x40, 0x40, ifd);
+                    alarm(0);
+                    uint32_t *iw = (uint32_t *)buf, *rw = (uint32_t *)(base + 0x40);
+                    snprintf(ln, sizeof(ln), "== fdecl d=%u g=%u s=%u rc=%d%s st=%08x ion=%08x rsp=%08x\n",
+                             decl[di], sg[si][0], sg[si][1], rc, send_alarmed ? " ALARM" : "",
+                             iw[2], iw[0], rw[0]);
+                    fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+                }
+            }
         }
         /* FPC hw-auth step 1 (from the HAL's fpc_tee_init_hw_auth): a
            separate fpctzapp session with a 0x400-byte buffer, plain
@@ -2671,10 +2700,16 @@ static void fpc_real_probe(FILE *o)
                 QSEECom_shutdown_app(&ha);
             }
         }
-        /* short command-id sweep with param 0 */
-        for (uint32_t cmd = 0; cmd <= 0x30; cmd++) {
+        /* Safe group/sub allowlist only (no blind group sweep: groups 0x2
+           fs, 0x5/0xa sensor, 0x8 nav are stateful/destructive). 0x7f is an
+           invalid-group negative oracle. */
+        static const uint32_t safe[][2] = {
+            {0xc, 0}, {0x9, 4}, {0x6, 3}, {0xb, 6}, {0xb, 8}, {0xb, 11},
+            {0x3, 2}, {0x3, 4}, {0x7f, 0},
+        };
+        for (size_t si = 0; si < sizeof(safe) / sizeof(safe[0]); si++) {
             memset(buf, 0, 0x1000);
-            put32(buf, 0, cmd);
+            put32(buf, 0, safe[si][0]); put32(buf, 4, safe[si][1]);
             memset(base, 0, 0x80);
             put32(base, 0, 0x1000);
             struct qsee_ion_fd ifd[4];
@@ -2684,15 +2719,17 @@ static void fpc_real_probe(FILE *o)
             int rc = QSEECom_send_modified_cmd(h, base, 0x40, base + 0x40, 0x40, ifd);
             alarm(0);
             uint32_t *iw = (uint32_t *)buf, *rw = (uint32_t *)(base + 0x40);
-            snprintf(ln, sizeof(ln), "== fsweep cmd=%u rc=%d%s st=%08x ion=%08x %08x %08x rsp=%08x\n",
-                     cmd, rc, send_alarmed ? " ALARM" : "",
+            snprintf(ln, sizeof(ln), "== fsafe g=%u s=%u rc=%d%s st=%08x ion=%08x %08x %08x rsp=%08x\n",
+                     safe[si][0], safe[si][1], rc, send_alarmed ? " ALARM" : "",
                      iw[2], iw[0], iw[1], iw[3], rw[0]);
             fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
         }
-        /* word1 sweep for the 0xb family; skip 1 (enrol, may wait for a
-           finger) and 7 (load_empty_db, rewrites the template DB). */
-        for (uint32_t sub = 0; sub <= 0xc; sub++) {
-            if (sub == 1 || sub == 7) continue;
+        /* 0xb safe subset only: 6 = unknown oracle, 8 = get_ids,
+           11 = db id. begin/enrol/end/identify/qualify/update/delete/
+           load_empty/set_active are blacklisted. */
+        static const uint32_t safe_sub[] = {6, 8, 11};
+        for (size_t sx = 0; sx < sizeof(safe_sub) / sizeof(safe_sub[0]); sx++) {
+            uint32_t sub = safe_sub[sx];
             memset(buf, 0, 0x1000);
             put32(buf, 0, 0xb);
             put32(buf, 4, sub);

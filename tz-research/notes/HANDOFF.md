@@ -207,4 +207,13 @@ Full detail: `tz-research/notes/bide-auth-2026-12-02.md`.
   campaigns; destructive IDs blacklisted.
 - Persistent lever if a TEE write/code-exec is found: RPMB record 2012
   FACTORY_MODE (set_bootmode(0,0)); owner-approval-gated.
+- M0 complete: fpctzapp dispatcher and group table recovered; the
+  request ABI is `sbuf {u32 size, u32 ion_phys}`, ION packet
+  {group, sub, status, count/len, payload}; the TA trusts sbuf[0]
+  without cross-checking the allocation. Command map and blacklist:
+  `tz-research/notes/fpctzapp-dispatcher-2026-12-03.md`.
+- The harness was patched to the safe allowlist and rebuilt
+  (`tools/qsee_client`); the unsafe 0xb sub sweep and the 0..0x30
+  group sweep are removed. First session steps:
+  `tz-research/notes/fpctzapp-session-runbook-2026-12-03.md`.
 - Device state: left in fastboot; no eMMC/fuse writes were made.
