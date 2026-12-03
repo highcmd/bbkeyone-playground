@@ -140,3 +140,28 @@ GhostLock; qsee3 --wait-signal --fpc-inject):
 Next: begin_enrol (0xb,0) -> inject -> enrol (0xb,1), observe the
 algorithm status; end_enrol (0xb,2) remains approval-gated (it writes
 the wrapped template DB).
+
+## Live enrol result 2026-12-03 17:46 (pid 9616)
+
+```
+== fpc-enrol uid=0 pid=9616
+== fenr start rc=0 h=0x2f6c629a10 errno=17
+== fenr buf=0x2f6d160000 len=256
+== fenr begin rc=0 st=00000000 rsp=00000000
+== fenr inject rc=0 st=00000000 rsp=00000000
+== fenr enrol rc=0 st=00000006 rsp=00000000
+```
+
+- begin_enrol (0xb,0) status 0: the enrolment state machine accepts
+  without a sensor.
+- inject (6,4) status 0: the 0x2a00 raster is in the image object.
+- enrol (0xb,1) in-band status +6: the enrolment algorithm ran on the
+  injected image and rejected the synthetic checkerboard (no crash).
+- PathTrust compromised state again after the window; one session per
+  boot.
+
+Next: map status +6 and the enrol/qualify parser checks (0xd93c /
+0xd628 -> 0xdd40) to learn which image properties are required; try
+image variants that could progress the state machine. Separately assess
+the (6,4) small-allocation OOB read and (6,1) retrieval as a possible
+info-leak primitive.
