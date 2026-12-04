@@ -708,3 +708,22 @@ execution would need the guard-vs-fault answer (qsee_log hangs after
 the crash) and a way to control the object content/placement beyond
 the fixed response object - a major separate effort and still not an
 RPMB path.
+
+## Healthy tzlog result: qsee_log empty; log entry hangs (2026-12-05 00:47)
+
+```
+qsee_log size=0 alarm=1 errno=0        (read blocked, alarm fired; ring empty)
+general  size=81 alarm=0               Version 0x80000, Magic 0x747a6461, CPUs 8
+log      read hangs in _disp_log_stats (msleep_interruptible loop)
+```
+
+- The QSEE diag ring (qsee_log) is empty even in a healthy state on
+  this build -> no TEE crash forensics via debugfs; guard-vs-fault
+  cannot be resolved this way.
+- The 'log' entry read hangs even healthy; future probes must avoid it
+  (and treat qsee_log reads as alarm-terminated with size 0).
+- The general entry only exposes the diag header.
+
+Conclusion for the IFAA 0x800 fault: it remains a reproducible
+length-driven TA DoS with boundary characterisation; the fault-vs-guard
+nature stays unresolved (TEE memory/forensics unavailable from HLOS).
