@@ -4265,19 +4265,19 @@ static void ifaa_probe(FILE *o)
     fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
     if (sr != 0 || !h) return;
     for (uint32_t cmd = 3; cmd <= 9; cmd++) {
-        uint32_t submax = (cmd == 3 || cmd == 5) ? 7 : 0;
-        for (uint32_t sub = 0; sub <= submax; sub++) {
+        /* Header: {u32 cmd, u32 total_len}; payload TLV at +8, len = total-8. */
+        for (uint32_t total = 8; total <= 12; total += 4) {
             memset(sb, 0, sizeof(sb));
             memset(rb, 0, sizeof(rb));
             put32(sb, 0, cmd);
-            put32(sb, 4, sub);
+            put32(sb, 4, total);
             errno = 0; send_alarmed = 0; alarm(8);
             int rc = QSEECom_send_cmd(h, sb, 0x40, rb, sizeof(rb));
             alarm(0);
             int n = 0;
             n += snprintf(ln + n, sizeof(ln) - n,
-                          "== ifaa cmd=%u sub=%u rc=%d errno=%d alarm=%d rb=",
-                          cmd, sub, rc, errno, send_alarmed);
+                          "== ifaa cmd=%u len=%u rc=%d errno=%d alarm=%d rb=",
+                          cmd, total, rc, errno, send_alarmed);
             for (int w = 0; w < 24 && n < (int)sizeof(ln) - 12; w++)
                 n += snprintf(ln + n, sizeof(ln) - n, "%08x",
                               *(uint32_t *)(rb + 4 * w));

@@ -94,3 +94,19 @@ The other commands return -1/-2 with a zero payload: their request
 layout needs more fields (likely an input length/pointer or a
 protocol header at offset 8), which the static branch code at
 0xbf6/0xc78/0xcc8 parses next.
+
+## CORRECTION: offset 4 is the total request length (2026-12-04 02:04)
+
+The parser at 0xd64 reads `u32@+4` as `total_len`, computes
+`payload_len = total_len - 8`, and calls the TLV deserializer with
+`payload = req+8`. The earlier "sub ≤ 7" checks were a minimum-length
+check (`total_len > 7`), which is why `{cmd,0}` returned -1/-2.
+Request layout:
+```
++0  u32 cmd
++4  u32 total_len (>= 8)
++8  TLV payload, total_len-8 bytes
+```
+The corrected `--ifaa` probe sends cmd 3..9 with total_len 8 and 12
+(4-byte zero payload) and dumps rb[0..0x5f]; status is at rb+req_len
+(0x40 with req_len=0x40). cmd8 remains the known-good oracle.
