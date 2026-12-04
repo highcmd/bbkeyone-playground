@@ -80,6 +80,7 @@ static int g_fpc_fsdb;
 static int g_ta_enum;
 static int g_ifaa;
 static int g_ifaa_fuzz;
+static int g_ifaa_tlv;
 static int g_km_probe;
 static int g_net_fd = -1;
 static const char *g_seq;
@@ -4389,6 +4390,58 @@ static void km_probe_cmds(FILE *o)
     QSEECom_shutdown_app(&h);
 }
 
+/* IFAA structured payload probe: request {cmd, total=24, skip=0,
+ * L1=0, L2=0, TYPE=T} for cmd 3/5/6/7 and T 1..8, cmd8 oracle after
+ * each. Gated by --ifaa-tlv. */
+static void ifaa_tlv_probe(FILE *o)
+{
+    char ln[512];
+    static uint8_t sb[0x200], rb[0x1000];
+    static const uint32_t cmds[] = { 3, 5, 6, 7 };
+    struct QSEECom_handle *h = NULL;
+    int sr = QSEECom_start_app(&h, "/firmware/image", "alipay", 0x1000);
+    snprintf(ln, sizeof(ln), "== ifaatlv start rc=%d h=%p errno=%d\n", sr, (void *)h, errno);
+    fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+    if (sr != 0 || !h) return;
+    for (size_t ci = 0; ci < sizeof(cmds) / sizeof(cmds[0]); ci++) {
+        for (uint32_t T = 1; T <= 8; T++) {
+            memset(sb, 0, sizeof(sb));
+            memset(rb, 0, sizeof(rb));
+            put32(sb, 0, cmds[ci]);
+            put32(sb, 4, 24);
+            put32(sb, 20, T);   /* payload+12: type after skip/L1/L2 */
+            errno = 0; send_alarmed = 0; alarm(8);
+            int rc = QSEECom_send_cmd(h, sb, 0x100, rb, sizeof(rb));
+            alarm(0);
+            uint32_t st = *(uint32_t *)(rb + 0x100);
+            int n = 0;
+            n += snprintf(ln + n, sizeof(ln) - n,
+                          "== ifaatlv cmd=%u T=%u rc=%d alarm=%d st=%08x w=",
+                          cmds[ci], T, rc, send_alarmed, st);
+            for (int w = 0; w < 8 && n < (int)sizeof(ln) - 12; w++)
+                n += snprintf(ln + n, sizeof(ln) - n, "%08x", *(uint32_t *)(rb + 4 * w));
+            n += snprintf(ln + n, sizeof(ln) - n, "\n");
+            fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+            if (rc < 0 || send_alarmed) goto out;
+            /* cmd8 oracle */
+            memset(sb, 0, sizeof(sb)); memset(rb, 0, sizeof(rb));
+            put32(sb, 0, 8); put32(sb, 4, 8);
+            errno = 0; send_alarmed = 0; alarm(8);
+            int orc = QSEECom_send_cmd(h, sb, 0x100, rb, sizeof(rb));
+            alarm(0);
+            if (orc != 0 || send_alarmed ||
+                *(uint32_t *)(rb + 4) != 0x0c || *(uint32_t *)(rb + 8) != 0x58) {
+                snprintf(ln, sizeof(ln), "== ifaatlv ORACLE FAIL after cmd=%u T=%u orc=%d\n",
+                         cmds[ci], T, orc);
+                fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+                goto out;
+            }
+        }
+    }
+out:
+    QSEECom_shutdown_app(&h);
+}
+
 /* TA reachability inventory: start_app/shutdown only, no commands.
  * Gated by --ta-enum. */
 static void ta_enum_probe(FILE *o)
@@ -5006,6 +5059,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--ta-enum")) g_ta_enum = 1;
         else if (!strcmp(argv[i], "--ifaa")) g_ifaa = 1;
         else if (!strcmp(argv[i], "--ifaa-fuzz")) g_ifaa_fuzz = 1;
+        else if (!strcmp(argv[i], "--ifaa-tlv")) g_ifaa_tlv = 1;
         else if (!strcmp(argv[i], "--km-probe")) g_km_probe = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
@@ -5108,6 +5162,20 @@ int main(int argc, char **argv) {
         fprintf(fo, "== fpc-realgrab%s uid=%d pid=%d\n",
                 g_fpc_realgrab_loop ? "-loop" : "", getuid(), getpid());
         fpc_realgrab_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
+
+    /* Alipay/IFAA structured payload probe. */
+    if (g_ifaa_tlv) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_inj_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== ifaa-tlv uid=%d pid=%d\n", getuid(), getpid());
+        ifaa_tlv_probe(fo);
         fclose(fo);
         sync();
         return 0;
