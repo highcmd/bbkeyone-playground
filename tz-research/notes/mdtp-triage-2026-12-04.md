@@ -64,3 +64,27 @@ Next: anchor `mdtp_cmd_handler` via the string-pool access pattern
 0x47/0xb9/0xc9). A wider scan (function-wide register tracking) or a
 decompiler would resolve it; alternatively correlate with the
 `tz_app_cmd_handler` entry in the same pool.
+
+## Syscall gateway and table classification
+
+- VA 0x130000 is the TEE syscall gateway, not the app handler:
+  `mov w0,#-256; svc #0x1400; ret`; 0x130044 uses `mov w0,#-255;
+  svc #0x1401`; 0x1300a4 is a 6-argument generic wrapper around
+  `svc #0x1400`. The VA-0 entry stub's `bl 0x130000` is a syscall.
+- The RW table at 0x271038 mixes data (0x130238 -> data/udf) and real
+  AArch64 functions (0x0CFC40, 0x120238, 0x0B60C8, 0x037608, 0x05E77C,
+  all with normal prologues and ADRP-loaded globals). It is an ops/
+  runtime table, not a command registry; 0x271518 is similar.
+
+The dispatcher `mdtp_cmd_handler` is still not anchored; the remaining
+routes are the string-pool access pattern with full register tracking
+(decompiler-grade) or the framework registry the TEE uses to invoke
+`tz_app_cmd_handler`.
+
+## Strategy note
+
+mdtp is AArch64 with ASN.1/X.509 parsers - the richest remaining TA
+surface, but anchoring is expensive and blind command sweeps are unsafe
+(content-protection keys). If the next static pass does not anchor it,
+the loop should pivot to a dynamic, non-destructive surface (e.g. IFAA
+schema with the existing oracle) or reassess.
