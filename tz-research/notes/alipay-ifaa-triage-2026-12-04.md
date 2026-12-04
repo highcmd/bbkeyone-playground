@@ -286,3 +286,14 @@ Refined classifier (next session):
 3. T1 with sl=0x100, oracle 0x100,
 4. fresh start_app + oracle (per-client vs global),
 5. same T=1 at sl=0x40 again, and a total=8 control at sl=0x40.
+
+Clarification: the 240-trial fuzz did use sbuf_len=0x100 for every
+trial (`sl = total < 0x100 ? 0x100 : total` in the source) and all
+returned rc=0. Therefore the classifier's `T1/0x100 -> -1` is not a
+plain length rejection by QSEECom; it is content-driven (TYPE=1 with
+the 0x100 request). The 0xbf6 path derives the parser's context
+pointer as `r5 + r4 + 4` (r5 = cmd_len), so the 0x40 vs 0x100
+difference changes that pointer - consistent with a TA fault caused by
+a length-derived pointer, possibly an OOB write. The refined
+classifier's baseline cmd8/0x100 will confirm that 0x100 works before
+any structured request.
