@@ -82,6 +82,7 @@ static int g_ifaa;
 static int g_ifaa_fuzz;
 static int g_ifaa_tlv;
 static int g_ifaa_crash;
+static int g_ifaa_resp;
 static int g_km_probe;
 static int g_net_fd = -1;
 static const char *g_seq;
@@ -4517,6 +4518,48 @@ static void ifaa_crash_probe(FILE *o)
     QSEECom_shutdown_app(&h);
 }
 
+/* IFAA parser response dump: send {3,total=24,0,0,0,T} for T=0..8 and
+ * sl=0x40/0x100, dump the parser output object at rb+sl+4. --ifaa-resp */
+static void ifaa_resp_probe(FILE *o)
+{
+    char ln[512];
+    static uint8_t sb[0x200], rb[0x400];
+    static const uint32_t sls[] = { 0x40, 0x100 };
+    struct QSEECom_handle *h = NULL;
+    int sr = QSEECom_start_app(&h, "/firmware/image", "alipay", 0x1000);
+    snprintf(ln, sizeof(ln), "== ifaar start rc=%d h=%p sb_len=%u errno=%d\n",
+             sr, (void *)h, h ? *(uint32_t *)((char *)h + 8) : 0, errno);
+    fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+    if (sr != 0 || !h) return;
+    if (!ifaa_oracle_h(h, o, "baseline")) goto out;
+    for (size_t si = 0; si < sizeof(sls) / sizeof(sls[0]); si++) {
+        for (uint32_t T = 0; T <= 8; T++) {
+            memset(sb, 0, sizeof(sb));
+            memset(rb, 0, sizeof(rb));
+            put32(sb, 0, 3);
+            put32(sb, 4, 24);
+            put32(sb, 20, T);
+            errno = 0; send_alarmed = 0; alarm(8);
+            int rc = QSEECom_send_cmd(h, sb, sls[si], rb, sizeof(rb));
+            alarm(0);
+            uint32_t st = *(uint32_t *)(rb + sls[si]);
+            int n = 0;
+            n += snprintf(ln + n, sizeof(ln) - n,
+                          "== ifaar sl=%#x T=%u rc=%d alarm=%d st=%08x obj=",
+                          sls[si], T, rc, send_alarmed, st);
+            for (int w = 0; w < 12 && n < (int)sizeof(ln) - 12; w++)
+                n += snprintf(ln + n, sizeof(ln) - n, "%08x",
+                              *(uint32_t *)(rb + sls[si] + 4 + 4 * w));
+            n += snprintf(ln + n, sizeof(ln) - n, "\n");
+            fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+            if (rc < 0 || send_alarmed) goto out;
+            if (!ifaa_oracle_h(h, o, "after")) goto out;
+        }
+    }
+out:
+    QSEECom_shutdown_app(&h);
+}
+
 /* TA reachability inventory: start_app/shutdown only, no commands.
  * Gated by --ta-enum. */
 static void ta_enum_probe(FILE *o)
@@ -5136,6 +5179,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--ifaa-fuzz")) g_ifaa_fuzz = 1;
         else if (!strcmp(argv[i], "--ifaa-tlv")) g_ifaa_tlv = 1;
         else if (!strcmp(argv[i], "--ifaa-crash")) g_ifaa_crash = 1;
+        else if (!strcmp(argv[i], "--ifaa-resp")) g_ifaa_resp = 1;
         else if (!strcmp(argv[i], "--km-probe")) g_km_probe = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
@@ -5238,6 +5282,20 @@ int main(int argc, char **argv) {
         fprintf(fo, "== fpc-realgrab%s uid=%d pid=%d\n",
                 g_fpc_realgrab_loop ? "-loop" : "", getuid(), getpid());
         fpc_realgrab_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
+
+    /* Alipay/IFAA parser response dump. */
+    if (g_ifaa_resp) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_inj_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== ifaa-resp uid=%d pid=%d\n", getuid(), getpid());
+        ifaa_resp_probe(fo);
         fclose(fo);
         sync();
         return 0;
