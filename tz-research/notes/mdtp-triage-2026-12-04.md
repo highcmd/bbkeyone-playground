@@ -133,3 +133,34 @@ variant appears in IFAA (dispatcher 0x2710, descriptors around
 0x1A2A4). Decoding the descriptor contents (after factory init) or the
 factor 0xE2C would explain both TAs' wire formats. Next iteration:
 disassemble 0xE2C and the factory path at 0x14DAD0.
+
+## Factory path: the serializer is TEE-runtime-provided
+
+0xE2C (lazy descriptor factory) does:
+
+```
+ldr x8,[0x14DAD8]   ; object/context pointer supplied at runtime
+ldr x9,[0x14DAD0]   ; factory function pointer supplied at runtime
+mov x0,x8
+mov w1,#0
+add x2,sp,#8        ; arg block {w0=type id, 4}
+mov w3,#0x1001      ; format/selector
+blr x9
+```
+
+The two globals 0x14DAD0/0x14DAD8 are written by the trampoline 0xE00,
+which receives them as arguments from the TEE app callback 0x740
+(built from the request struct bytes at +16..31). So the serializer/
+object factory is supplied by the TEE runtime, not implemented in the
+TA image; the TA's type registry only stores descriptor objects and
+calls back into that runtime factory (selector 0x1001).
+
+Consequence: the wire format of the shared serializer (mdtp and the
+32-bit IFAA variant) cannot be recovered from the TA image alone -
+the implementation lives in TEE runtime code that is not in /firmware
+(the TA callback receives the function pointers at load/entry time).
+The IFAA dynamic route (oracle-guided probing) remains the only way
+to infer the format, or a TEE runtime image would need to be obtained.
+
+Next: pivot from static schema recovery to the IFAA dynamic oracle
+(cmd8/cmd5 liveness) with structured TLV guesses, or another thread.
