@@ -79,6 +79,7 @@ static int g_fpc_oversize;
 static int g_fpc_fsdb;
 static int g_ta_enum;
 static int g_ifaa;
+static int g_ifaa_fuzz;
 static int g_net_fd = -1;
 static const char *g_seq;
 static const char *g_go_path = "/data/local/tmp/root_go";
@@ -4290,6 +4291,71 @@ out:
     QSEECom_shutdown_app(&h);
 }
 
+/* Alipay/IFAA oracle-guided payload fuzz: malformed {cmd,total_len,TLV}
+ * payloads with a cmd8 liveness oracle after every trial. Status word
+ * lives at rsp+sbuf_len (fixed 0x100). Gated by --ifaa-fuzz. */
+static void ifaa_fuzz_probe(FILE *o)
+{
+    char ln[512];
+    static uint8_t sb[0x200], rb[0x400];
+    static const uint32_t lens[] = { 8, 9, 12, 16, 0x20, 0x40, 0x80, 0x100 };
+    struct QSEECom_handle *h = NULL;
+    int sr = QSEECom_start_app(&h, "/firmware/image", "alipay", 0x1000);
+    snprintf(ln, sizeof(ln), "== ifaafz start rc=%d h=%p errno=%d\n", sr, (void *)h, errno);
+    fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+    if (sr != 0 || !h) return;
+    uint32_t rs = (uint32_t)getpid() * 2654435761u + 0x9e3779b9u;
+    for (int t = 0; t < 240; t++) {
+        uint32_t cmd = 3 + (uint32_t)(t % 5);
+        uint32_t total = lens[t % 8];
+        memset(sb, 0, sizeof(sb));
+        memset(rb, 0, sizeof(rb));
+        put32(sb, 0, cmd);
+        put32(sb, 4, total);
+        if (total > 8) {
+            int kind = t % 4;
+            if (kind == 1) memset(sb + 8, 0xff, total - 8);
+            else if (kind == 2) {
+                put32(sb, 8, 1); put32(sb, 12, total - 12);
+            } else if (kind == 3) {
+                for (uint32_t i = 8; i < total; i++) {
+                    rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5;
+                    sb[i] = (uint8_t)rs;
+                }
+            }
+            total = (total + 3) & ~3u;
+        }
+        uint32_t sl = total < 0x100 ? 0x100 : total;
+        errno = 0; send_alarmed = 0; alarm(8);
+        int rc = QSEECom_send_cmd(h, sb, sl, rb, sizeof(rb));
+        alarm(0);
+        uint32_t st = *(uint32_t *)(rb + sl);
+        snprintf(ln, sizeof(ln), "== ifaafz t=%d cmd=%u len=%u rc=%d alarm=%d st=%08x w4=%08x w8=%08x\n",
+                 t, cmd, total, rc, send_alarmed, st,
+                 *(uint32_t *)(rb + 4), *(uint32_t *)(rb + 8));
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        if (rc < 0 || send_alarmed) break;
+        /* oracle: cmd8, fixed sbuf_len 0x100 */
+        memset(sb, 0, sizeof(sb)); memset(rb, 0, sizeof(rb));
+        put32(sb, 0, 8); put32(sb, 4, 8);
+        errno = 0; send_alarmed = 0; alarm(8);
+        int orc = QSEECom_send_cmd(h, sb, 0x100, rb, sizeof(rb));
+        alarm(0);
+        int good = (orc == 0 && !send_alarmed &&
+                    *(uint32_t *)(rb + 4) == 0x0c &&
+                    *(uint32_t *)(rb + 8) == 0x58 &&
+                    *(uint32_t *)(rb + 0x100) == 0);
+        if (!good) {
+            snprintf(ln, sizeof(ln), "== ifaafz ORACLE FAIL after t=%d orc=%d alarm=%d w4=%08x w8=%08x st=%08x\n",
+                     t, orc, send_alarmed, *(uint32_t *)(rb + 4),
+                     *(uint32_t *)(rb + 8), *(uint32_t *)(rb + 0x100));
+            fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+            break;
+        }
+    }
+    QSEECom_shutdown_app(&h);
+}
+
 /* TA reachability inventory: start_app/shutdown only, no commands.
  * Gated by --ta-enum. */
 static void ta_enum_probe(FILE *o)
@@ -4906,6 +4972,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--fpc-fsdb")) g_fpc_fsdb = 1;
         else if (!strcmp(argv[i], "--ta-enum")) g_ta_enum = 1;
         else if (!strcmp(argv[i], "--ifaa")) g_ifaa = 1;
+        else if (!strcmp(argv[i], "--ifaa-fuzz")) g_ifaa_fuzz = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--seq") && i + 1 < argc) g_seq = argv[++i];
@@ -5007,6 +5074,20 @@ int main(int argc, char **argv) {
         fprintf(fo, "== fpc-realgrab%s uid=%d pid=%d\n",
                 g_fpc_realgrab_loop ? "-loop" : "", getuid(), getpid());
         fpc_realgrab_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
+
+    /* Alipay/IFAA oracle-guided payload fuzz. */
+    if (g_ifaa_fuzz) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_inj_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== ifaa-fuzz uid=%d pid=%d\n", getuid(), getpid());
+        ifaa_fuzz_probe(fo);
         fclose(fo);
         sync();
         return 0;
