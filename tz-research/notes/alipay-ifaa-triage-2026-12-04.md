@@ -669,3 +669,8 @@ after the crashing send and logs size + a printable tail; a
 translation/abort entry vs an ASSERT/message-too-long line will tell
 whether the 0x800 crossing is a defensive guard or a memory-safety
 fault.
+
+Note: tz_log.c uses an ION-backed diag buffer and debugfs stat files;
+the qsee_log content is only useful if the TEE writes diag records on
+this build. The probe logs the file size first, so a size 0 / ENOENT
+result will itself be informative (log not enabled/fused).
