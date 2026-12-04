@@ -217,3 +217,27 @@ Full detail: `tz-research/notes/bide-auth-2026-12-02.md`.
   group sweep are removed. First session steps:
   `tz-research/notes/fpctzapp-session-runbook-2026-12-03.md`.
 - Device state: left in fastboot; no eMMC/fuse writes were made.
+
+## 2026-12-04 — TEE/TA campaign state
+
+- TA reachability: keymaster, fpctzapp, goodixfp, securemm, mdtp,
+  isdbtmm, alipay, blackber load from a root client (start_app rc=0);
+  gatekeeper/mba/lksecapp/cmnlib are not loadable by name.
+- fpctzapp: real-image corpus + 120 seeded mutations clean; fs/wrapper
+  AEAD-protected; no bug.
+- alipay/IFAA: dispatcher `IFAA_TaInvokeCmd` 0x98c; request =
+  `{u32 cmd, u32 total_len, payload@+8}`; cmds 3..9. cmd8 is a safe
+  oracle {len=12, ver 0x58, nonce}; cmd5 returns WMCL+0x58+16 random
+  bytes; 240-trial oracle-guided payload fuzz clean. Deep parsers need
+  the serializer schema (object library with vtables; schema maker
+  0x4448/0x26a8, deserializer 0x7bc, tags 0/2/1/3). Not yet decoded.
+- keymaster: P2 audit + prior night fuzz passes found no write
+  primitive; 0x10c size underflow is read-only. Keymaster remains the
+  direct RPMB-2012 path only if a TA code-exec is found.
+- LK: meta image cannot set bootmode (+0x60/+0xa0 only); whitelist
+  exact-match; product mode type-1 writes mode 1 only; factory mode is
+  type-6 RTAS. No logic bypass. Next LK target: DWC3 USB control path
+  (strings DWC_EVENT_*/bbusb_init) for a memory-write primitive, or a
+  deeper keymaster parser pass.
+- Sessions: device has no screen lock; GhostLock retry batches run
+  unattended (success ~1/10–1/3 per attempt). Logs and notes committed.
