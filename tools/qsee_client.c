@@ -91,6 +91,7 @@ static int g_ifaa_crash2;
 static int g_ifaa_bisect;
 static int g_ifaa_teelog;
 static int g_tzlog;
+static int g_ifaa_cmp;
 static int g_km_probe;
 static int g_net_fd = -1;
 static const char *g_seq;
@@ -4943,6 +4944,42 @@ static void tzlog_probe(FILE *o)
     if (h) QSEECom_shutdown_app(&h);
 }
 
+/* IFAA crash comparison: at cmd_len=0x7c8, compare cmd4 (no parser)
+ * and cmd3 types 2/4 with T=1. First crash ends the boot.
+ * Gated by --ifaa-cmp. */
+static void ifaa_cmp_probe(FILE *o)
+{
+    char ln[320];
+    static uint8_t sb[0x900], rb[0x400];
+    struct { uint32_t cmd, type; const char *tag; } cases[] = {
+        { 4, 0, "cmd4" }, { 3, 2, "T2" }, { 3, 4, "T4" }, { 3, 1, "T1" },
+    };
+    struct QSEECom_handle *h = NULL;
+    int sr = QSEECom_start_app(&h, "/firmware/image", "alipay", 0x1000);
+    snprintf(ln, sizeof(ln), "== ifaacmp start rc=%d h=%p sb_len=%u errno=%d\n",
+             sr, (void *)h, h ? *(uint32_t *)((char *)h + 8) : 0, errno);
+    fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+    if (sr != 0 || !h) return;
+    if (!ifaa_oracle_h(h, o, "baseline")) goto out;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        memset(sb, 0, sizeof(sb)); memset(rb, 0, sizeof(rb));
+        put32(sb, 0, cases[i].cmd);
+        put32(sb, 4, 24);
+        put32(sb, 20, cases[i].type);
+        errno = 0; send_alarmed = 0; alarm(8);
+        int rc = QSEECom_send_cmd(h, sb, 0x7c8, rb, 8);
+        alarm(0);
+        int good = ifaa_oracle_h(h, o, "post");
+        snprintf(ln, sizeof(ln), "== ifaacmp %s cmd=%u T=%u rc=%d alarm=%d alive=%d\n",
+                 cases[i].tag, cases[i].cmd, cases[i].type, rc, send_alarmed, good);
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        if (!good || send_alarmed) { snprintf(ln, sizeof(ln), "== ifaacmp CRASH at %s\n", cases[i].tag);
+            fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2); goto out; }
+    }
+out:
+    QSEECom_shutdown_app(&h);
+}
+
 /* TA reachability inventory: start_app/shutdown only, no commands.
  * Gated by --ta-enum. */
 static void ta_enum_probe(FILE *o)
@@ -5571,6 +5608,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--ifaa-bisect")) g_ifaa_bisect = 1;
         else if (!strcmp(argv[i], "--ifaa-teelog")) g_ifaa_teelog = 1;
         else if (!strcmp(argv[i], "--tzlog")) g_tzlog = 1;
+        else if (!strcmp(argv[i], "--ifaa-cmp")) g_ifaa_cmp = 1;
         else if (!strcmp(argv[i], "--km-probe")) g_km_probe = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
@@ -5687,6 +5725,20 @@ int main(int argc, char **argv) {
         setvbuf(fo, NULL, _IONBF, 0);
         fprintf(fo, "== tzlog uid=%d pid=%d\n", getuid(), getpid());
         tzlog_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
+
+    /* Alipay/IFAA crash comparison. */
+    if (g_ifaa_cmp) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_inj_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== ifaa-cmp uid=%d pid=%d\n", getuid(), getpid());
+        ifaa_cmp_probe(fo);
         fclose(fo);
         sync();
         return 0;
