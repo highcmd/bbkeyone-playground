@@ -86,6 +86,7 @@ static int g_ifaa_resp;
 static int g_ifaa_in;
 static int g_ifaa_wide;
 static int g_ifaa_bound;
+static int g_ifaa_bound2;
 static int g_km_probe;
 static int g_net_fd = -1;
 static const char *g_seq;
@@ -4714,6 +4715,51 @@ out:
     QSEECom_shutdown_app(&h);
 }
 
+/* IFAA boundary sweep 2: continue after failures, oracle after every
+ * send, sweep cmd_len 0x400..0x1078 with rsp_len 8 and 0x40, dump the
+ * first response words at rsp_len 0x40. Gated by --ifaa-bound2. */
+static void ifaa_bound2_probe(FILE *o)
+{
+    char ln[512];
+    static uint8_t sb[0x1100], rb[0x400];
+    static const uint32_t cases[][2] = {
+        { 0x400, 8 }, { 0x500, 8 }, { 0x600, 8 }, { 0x700, 8 },
+        { 0x800, 8 }, { 0x900, 8 }, { 0xa00, 8 }, { 0xb00, 8 },
+        { 0xc00, 8 }, { 0xd00, 8 }, { 0xe00, 8 }, { 0xf00, 8 },
+        { 0x1000, 8 }, { 0x1040, 8 }, { 0x1078, 8 },
+        { 0x400, 0x40 }, { 0x800, 0x40 }, { 0xc00, 0x40 }, { 0x1040, 0x40 },
+    };
+    struct QSEECom_handle *h = NULL;
+    int sr = QSEECom_start_app(&h, "/firmware/image", "alipay", 0x1000);
+    snprintf(ln, sizeof(ln), "== ifaab2 start rc=%d h=%p sb_len=%u errno=%d\n",
+             sr, (void *)h, h ? *(uint32_t *)((char *)h + 8) : 0, errno);
+    fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+    if (sr != 0 || !h) return;
+    if (!ifaa_oracle_h(h, o, "baseline")) goto out;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint32_t sl = cases[i][0], rl = cases[i][1];
+        memset(sb, 0, sizeof(sb));
+        memset(rb, 0, sizeof(rb));
+        put32(sb, 0, 3);
+        put32(sb, 4, 24);
+        put32(sb, 20, 1);
+        errno = 0; send_alarmed = 0; alarm(8);
+        int rc = QSEECom_send_cmd(h, sb, sl, rb, rl);
+        alarm(0);
+        int n = 0;
+        n += snprintf(ln + n, sizeof(ln) - n,
+                      "== ifaab2 sl=%#x rl=%#x rc=%d alarm=%d r=", sl, rl, rc, send_alarmed);
+        for (int w = 0; w < 12 && n < (int)sizeof(ln) - 12; w++)
+            n += snprintf(ln + n, sizeof(ln) - n, "%08x", *(uint32_t *)(rb + 4 * w));
+        n += snprintf(ln + n, sizeof(ln) - n, "\n");
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        if (send_alarmed) goto out;
+        if (!ifaa_oracle_h(h, o, "after")) goto out;
+    }
+out:
+    QSEECom_shutdown_app(&h);
+}
+
 /* TA reachability inventory: start_app/shutdown only, no commands.
  * Gated by --ta-enum. */
 static void ta_enum_probe(FILE *o)
@@ -5337,6 +5383,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--ifaa-in")) g_ifaa_in = 1;
         else if (!strcmp(argv[i], "--ifaa-wide")) g_ifaa_wide = 1;
         else if (!strcmp(argv[i], "--ifaa-bound")) g_ifaa_bound = 1;
+        else if (!strcmp(argv[i], "--ifaa-bound2")) g_ifaa_bound2 = 1;
         else if (!strcmp(argv[i], "--km-probe")) g_km_probe = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
@@ -5439,6 +5486,20 @@ int main(int argc, char **argv) {
         fprintf(fo, "== fpc-realgrab%s uid=%d pid=%d\n",
                 g_fpc_realgrab_loop ? "-loop" : "", getuid(), getpid());
         fpc_realgrab_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
+
+    /* Alipay/IFAA boundary sweep 2. */
+    if (g_ifaa_bound2) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_inj_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== ifaa-bound2 uid=%d pid=%d\n", getuid(), getpid());
+        ifaa_bound2_probe(fo);
         fclose(fo);
         sync();
         return 0;
