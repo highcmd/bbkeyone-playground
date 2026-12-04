@@ -586,3 +586,13 @@ Next: --ifaa-bisect (ascending sl 0x700..0x800, rl=8, same handle,
 stop on oracle failure) to find the exact threshold; then a separate
 boot with rl=0x40/0x400. If the threshold is an off-by-one at a 0x800
 buffer, the crash is a strong memory-safety candidate.
+
+Buffer sizing context (kernel qseecom.c): start_app sets
+client.sb_length = the ioctl size and ion_alloc(size, 4096). Our lib
+reports [h+8]=0x1080 for start_app(0x1000), i.e. the lib adds 0x80
+(header allowance) to the requested size. ION rounds the allocation to
+a page (likely 0x2000), while the logical sb_length stays 0x1080. So an
+OOB write just past 0x1080 may remain inside the ION pages (no TEE
+fault) - relevant when interpreting any 0x800-boundary crash that is
+NOT simply the logical buffer end (0x800 is a TA-internal
+MAX_MSG_SIZE, distinct from sb_length 0x1080).
