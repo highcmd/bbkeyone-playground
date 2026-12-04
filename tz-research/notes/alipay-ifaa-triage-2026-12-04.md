@@ -192,3 +192,8 @@ Next: implement `--ifaa-tlv` sending cmd 3/5/6/7 with
 `{0,0,0,T}` for T=1..8 (and a few L1/L2 variants), sbuf_len 0x100,
 status at rb+0x100, cmd8 oracle after each. This should open the real
 IFAA parsers.
+
+Addendum: in the 0xbf6 cmd3/5/6/7 path the parser is called as
+`0x722c(payload=req+8, len=total_len-8, ctx_ptr, &out_status)`; the
+returned out_status is written little-endian into the response.
+payload+0 is not validated by this path (the type handler may use it).
