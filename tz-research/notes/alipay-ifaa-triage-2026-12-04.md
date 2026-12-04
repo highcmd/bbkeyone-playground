@@ -231,3 +231,26 @@ property trees produced by that runtime serializer; the TA image only
 contains the schema literals and the property IDs used. Dynamic
 inference would need many oracle-guided guesses, and the payoff is
 still a TA code-exec, not directly RPMB.
+
+## Structured probe result: cmd3/T=1 transport failure (2026-12-04 17:33)
+
+Session `--ifaa-tlv` (pid 9807) with request
+`{cmd=3, total_len=24, skip=0, L1=0, L2=0, TYPE=T}`, sbuf_len 0x100,
+rsp 0x1000. The very first send:
+
+```
+== ifaatlv cmd=3 T=1 rc=-1 alarm=0 st=00000000 w= all zero
+```
+
+QSEECom_send_cmd returned -1 (transport-level), the probe stopped
+(rc<0). Earlier zero-payload requests on the same transport with
+total_len 8/12 returned rc=0, so this is specific to the structured
+payload / T=1 path. Interpretation(s): the T=1 handler faulted and the
+TEE returned an error (candidate TA DoS/crash), or the request shape
+hit a kernel/QSEECom rejection. The probe exited before the cmd8
+oracle, so TA liveness after the failure is unknown.
+
+Next session (classifier): same request, then (a) fresh start_app +
+cmd8 oracle in the same window; (b) repeat with sbuf_len 0x40/0x18;
+(c) T=2..8; (d) minimal T=1 variants. Determine whether the TA is dead
+(crash primitive) and which field triggers it.
