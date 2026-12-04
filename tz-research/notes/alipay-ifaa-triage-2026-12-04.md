@@ -494,3 +494,27 @@ copied cmd_len/sbuf_len (OOB: object at base+0x107C). The running
 --ifaa-bound probe (total=24, sl up to 0x1078, rsp_len=8) resolves it:
 a TA fault/oracle loss at large sl means the placement follows sl and
 is an OOB write; surviving all cases means it follows total_len.
+
+## Boundary probe result (2026-12-04 19:46, pid 9722)
+
+```
+sl=0x40  rsp_len=8 -> rc=0 r0=0 r1=0x38
+sl=0x400 rsp_len=8 -> rc=0 r0=0 r1=0x38
+sl=0x800 rsp_len=8 -> rc=-1 (probe stopped; no oracle run)
+```
+
+Observations:
+- With rsp_len=8 the copied response starts with {0, 0x38}, i.e. the
+  TA/lib exposes a header at base+0 (or the lib copies from a different
+  offset); 0x38 may be the response object length for this case.
+- sl=0x800 fails at the transport/TA level despite
+  cmd_len+resp_len=0x808 <= sb_len 0x1080, so it is NOT the kernel sum
+  check. Candidates: a TA-internal cmd_len limit/capacity reject or a
+  fault. The probe exited before the oracle, so liveness is unknown.
+- The earlier placement model (object at base+total+0x2c) and this
+  base+0 header observation need reconciliation.
+
+Next classifier (--ifaa-bound2): continue after rc<0, run the cmd8
+oracle after every send, sweep sl = 0x400..0x1080 step 0x100 with
+rsp_len 8 and 0x40, and log the first 0x40 response bytes at rsp_len
+0x40 to locate the header/object for large sl.
