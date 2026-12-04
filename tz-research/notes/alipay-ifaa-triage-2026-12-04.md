@@ -674,3 +674,37 @@ Note: tz_log.c uses an ION-backed diag buffer and debugfs stat files;
 the qsee_log content is only useful if the TEE writes diag records on
 this build. The probe logs the file size first, so a size 0 / ENOENT
 result will itself be informative (log not enabled/fused).
+
+TEE log route blocked: after the 0x7c8 crash, reading
+/sys/kernel/debug/tzdbg/qsee_log hangs the reader in
+_disp_log_stats -> tzdbgfs_read (msleep_interruptible loop waiting for
+TZ diag state). The client stayed in S state until reboot. So the
+guard-vs-fault distinction cannot be obtained from qsee_log after a TA
+crash on this build. Alternative: confirm the exact boundary
+(0x7c4 expected OK, 0x7c5 first overflowing byte) and infer from
+behaviour; deeper memory observation is blocked by TEE memory
+protection.
+
+## Exact boundary corrected: threshold in (0x7c0, 0x7c4] (2026-12-04 23:36)
+
+Run with rl=0x40 (the rm of the marker failed while adb was offline, so
+the 0x40 marker persisted):
+
+```
+sl=0x7c0 rc=0 alive=1
+sl=0x7c4 rc=-1 alive=0  -> CRASH
+```
+
+The earlier rl=8 run had 0x7c0 OK and the next tested value 0x7c8
+crashing; that was list granularity, not an rsp_len dependence. So the
+true first-failing cmd_len is in (0x7c0, 0x7c4]: consistent with the
+output object extent being ~0x38-0x3c and the 0x800 TA buffer
+(0x7c1..0x7c4 + 4 + extent cross 0x800). The crossing is
+rsp_len-independent in this range.
+
+This closes the boundary characterisation of the IFAA length-driven
+OOB (DoS confirmed, TEE/keymaster healthy). Converting it to code
+execution would need the guard-vs-fault answer (qsee_log hangs after
+the crash) and a way to control the object content/placement beyond
+the fixed response object - a major separate effort and still not an
+RPMB path.
