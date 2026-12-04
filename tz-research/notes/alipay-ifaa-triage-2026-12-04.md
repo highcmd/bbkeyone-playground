@@ -596,3 +596,26 @@ OOB write just past 0x1080 may remain inside the ION pages (no TEE
 fault) - relevant when interpreting any 0x800-boundary crash that is
 NOT simply the logical buffer end (0x800 is a TA-internal
 MAX_MSG_SIZE, distinct from sb_length 0x1080).
+
+## Fine threshold: crash between 0x7c0 and 0x7e0 (2026-12-04 21:47)
+
+--ifaa-bisect (ascending, rsp_len=8), pid 9834:
+
+```
+sl=0x700 rc=0 alive=1
+sl=0x780 rc=0 alive=1
+sl=0x7c0 rc=0 alive=1
+sl=0x7e0 rc=-1 alive=0  -> CRASH (previous ok)
+```
+
+The threshold lies in (0x7c0, 0x7e0]. Combined with the placement
+model (output object at base+cmd_len+4, object length ~0x30-0x34), the
+crash begins when cmd_len+0x34 exceeds 0x800, i.e. at cmd_len > 0x7cc
+(0x7cc = 0x800-0x34). 0x800 is the TA-internal MAX_MSG_SIZE. This
+strongly suggests an unchecked output write past a 2048-byte internal
+buffer - a memory-safety boundary bug.
+
+Next: fine bisect 0x7c0..0x7e0 (0x7c8/0x7ca/0x7cb/0x7cc/0x7cd/0x7ce/
+0x7d0) to confirm the exact first failing length; then repeat with
+rsp_len=0x40 (capacity 0x3c >= object) via /data/local/tmp/ifaa_rl to
+see whether the same 0x7cc boundary applies.
