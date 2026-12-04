@@ -453,3 +453,10 @@ device/TEE state (fuses/keys) - consistent with a device identifier
 reboots and returned to any HLOS client that can start the TA (our root
 client), i.e. an unauthenticated device-bound value exposure; not yet
 shown to be exploitable.
+
+The response header words 0x00020001/0x00040003 come from a static
+data blob at VA ~0x18114 (file 0x1b024): a u16 sequence
+0,1,2,3,4,... interpreted as little-endian u32 pairs (1,2) and (3,4),
+i.e. a version/type descriptor template. The 32-byte payload itself is
+runtime-derived (not in the image), consistent with a device-bound
+identifier produced by a TEE service call inside the T1 handler.
