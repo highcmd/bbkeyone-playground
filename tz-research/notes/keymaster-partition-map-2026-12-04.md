@@ -85,3 +85,31 @@ same defensive checks; the partition keymaster build is consistent
 with the P2 verdict for the legacy commands. The remaining novel
 surface is the 0x203 gate (syscall 0xFFFFFF87) and the 0x200..0x207
 handlers.
+
+## 0x200..0x207 stub map (partition build)
+
+```
+0x200 @0xb5e : bl gate 0x77c; cmd_len >= 0x14; inline response build
+0x201 @0xbb6 : NO gate -> tail-call 0x12a18
+0x202 @0xbc6 : bl gate 0x77c -> 0x12658
+0x203 @0xbe2 : bl gate 0x77c -> 0x12838 (device-info/RPMB write)
+0x204 @0xc00 : NO gate -> 0x15684 (milestone)
+0x205 @0xc10 : bl gate 0x77c -> 0x1571c (auth-token key)
+0x206 @0xc2e : bl gate 0x77c -> 0x12c80
+0x207 @0xc4c : inline, requires cmd_len >= 24, parses fields
+```
+
+Gate 0x77c is shared by 0x200/0x202/0x203/0x205/0x206 and wraps the
+syscall wrapper 0x20788 -> TZ syscall 0xFFFFFF87 (out byte, 0, 0),
+then inspects the result and [req]. It is a per-session/fuse-style
+precondition, not the simple -15 stub.
+
+Discrepancy vs the aboot-embedded build: there 0x201/0x206 were both
+gated by the fuse check; here 0x201 has NO gate and goes straight to
+0x12a18. Dynamic question: does HLOS keymaster 0x201 return data on
+this fused unit (where 0x203 returns -15)? If yes, it is an ungated
+information/state oracle.
+
+Next (GhostLock session): HLOS probe of keymaster 0x200..0x207 with
+short buffers, cmd 0x201 first, comparing rc/status and response
+bytes; then 0x204 (milestone) and the gated ones. Non-destructive.
