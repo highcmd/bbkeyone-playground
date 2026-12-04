@@ -297,3 +297,28 @@ difference changes that pointer - consistent with a TA fault caused by
 a length-derived pointer, possibly an OOB write. The refined
 classifier's baseline cmd8/0x100 will confirm that 0x100 works before
 any structured request.
+
+## Parser output object at rsp+cmd_len+4 (epilogue 0x7584)
+
+The parser epilogue treats r5 (= rsp_ptr + cmd_len + 4, built at 0xbf6)
+as an output object:
+
+```
+r2 = [sp+60]              ; current output length
+r0 = [r4]                 ; capacity (caller's rsp_len-derived field)
+r3 = r2 + 8
+if (r3 > r0) -> log "buffer" error
+[r4]  = r3                ; grow the length
+append_u32(r5, r10)       ; r10 = 0x7A000004/0x7A000005 status tag
+append_len(r5+4, r2)
+copy/free at r5+8 ...
+```
+
+This matches the 0x7a00000X markers seen in cmd3 responses and confirms
+that the response object is placed *after the request* at
+rsp+cmd_len+4. The capacity check uses [r4], not the absolute shared
+buffer end, so an unusual cmd_len/capacity combination may write past
+the intended region - the likely cause of the T1/0x100 transport
+failure (candidate TA fault). The refined classifier (running) will
+show whether cmd8/0x100 works at baseline and whether a fresh handle
+recovers.
