@@ -546,3 +546,20 @@ crash try a fresh start_app + oracle (global TA death vs instance);
 narrow sl = 0x7f0/0x7f8/0x7fc/0x800/0x804/0x808; vary rsp_len
 (8/0x40/0x400) to see the interaction; record whether other TAs
 (blackber/keymaster) remain alive.
+
+## 0x800 is a TA-internal limit constant
+
+Static search around the dispatcher (0x900-0xc60) finds the immediate
+2048 (0x800):
+- cmd5 branch 0xada: `mov.w r10,#2048` (limit stored at [sp+44]);
+- cmd6 branch 0xb0e: same;
+- 0xc52: `cmp.w r2,#2048; ble ...` (length check).
+
+So 0x800 is the TA's max-message/buffer size. The cmd3 path used by our
+crash probe does not show an explicit 0x800 compare there, but the
+crash exactly at cmd_len=0x800 matches an off-by-one/header-overflow
+pattern: a request of exactly 0x800 bytes (possibly plus an internal
+header) crossing a 0x800-byte buffer/limit. This is the leading
+memory-safety hypothesis for the crash; the running --ifaa-crash2
+classifier will show whether the TA reloads and whether rsp_len
+changes the trigger.
