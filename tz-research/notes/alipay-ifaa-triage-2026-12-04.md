@@ -619,3 +619,11 @@ Next: fine bisect 0x7c0..0x7e0 (0x7c8/0x7ca/0x7cb/0x7cc/0x7cd/0x7ce/
 0x7d0) to confirm the exact first failing length; then repeat with
 rsp_len=0x40 (capacity 0x3c >= object) via /data/local/tmp/ifaa_rl to
 see whether the same 0x7cc boundary applies.
+
+Fine-bisect model detail: the T=1 output object is 0x30 bytes
+(tag4+len4+tagpair8+32 data), but the wide window showed an extra
+8-byte element after it (2b581bb1 eb05516f). If the write extent is
+0x30, the first overflow is at cmd_len=0x7cd (0x7cc+4+0x30=0x800);
+if it is 0x38, the first overflow is at 0x7c5 (0x7c4+4+0x38=0x800,
+so 0x7c8 crashes). The fine list contains 0x7c8 and 0x7cc/0x7cd, so
+the first crash position resolves the write extent.
