@@ -27,7 +27,8 @@ timeout 400 adb shell "sh /data/local/tmp/wait_mem.sh 45000 $GATE_MAX" 2>&1 | ta
 
 echo "--- stage1 ---"
 GW=""; GE=""; LOST=0; WON=0
-for S1 in 1 2 3 4 5; do
+S1MAX=${S1_MAX:-5}
+for S1 in $(seq 1 "$S1MAX"); do
   timeout 30 adb shell 'nohup /data/local/tmp/ghostlock-selinux > /data/local/tmp/selinux.log 2>&1 &'
   for i in $(seq 1 30); do
     st=$(timeout 6 adb get-state 2>/dev/null | tr -d '\r')
