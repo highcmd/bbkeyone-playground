@@ -41,3 +41,26 @@ error") plus content-protection logic. Rich parser surface.
 2. When anchored, map commands and fuzz the ASN.1/certificate parsers
    (structure-aware; the TA is unused on a European unit, but avoid
    state-changing commands until mapped).
+
+## Pointer tables in the RW segment
+
+Scan of the data segments for 64-bit code pointers (VA range
+0x1000..0x14C9A1) found two real tables in the RW PT_LOAD at
+VA 0x271000:
+
+```
+0x271038: 0x130238 0x0CFC40 0x120238 0x0B60C8 0x037608 0x05E77C (6)
+0x271518: 0x0DCC08 0x060458 0x0B6140 0x14C93B 0x0EC950 (5)
+```
+
+No ADRP+ADD/LDR references to these table bases/offsets were found in
+the code with the standard `adrp; ldr/add` patterns, so they are likely
+consumed by the TA runtime/loader (or via an indirect base), not by a
+command dispatcher. The 0x14DD98 run of 0x1000/0x2000 values is page/
+size metadata, not code pointers.
+
+Next: anchor `mdtp_cmd_handler` via the string-pool access pattern
+(the log macro loads the pool base and adds per-string offsets 0x2d/
+0x47/0xb9/0xc9). A wider scan (function-wide register tracking) or a
+decompiler would resolve it; alternatively correlate with the
+`tz_app_cmd_handler` entry in the same pool.
