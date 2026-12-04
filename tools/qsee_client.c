@@ -4830,7 +4830,7 @@ static void ifaa_bisect_probe(FILE *o)
     char ln[320];
     static uint8_t sb[0x900], rb[0x400];
     static const uint32_t sls[] = {
-        0x7c0, 0x7c8, 0x7ca, 0x7cb, 0x7cc, 0x7cd, 0x7ce, 0x7d0, 0x7d8, 0x7e0
+        0x7c0, 0x7c4, 0x7c5, 0x7c6, 0x7c8
     };
     struct QSEECom_handle *h = NULL;
     uint32_t rl = 8;
