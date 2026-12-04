@@ -755,3 +755,11 @@ artifacts (RTAS response / EDL Firehose) that are not available.
   path passes mode 0. FACTORY_MODE still needs LK/TEE code exec.
 - Latent C2 stack overflow: auth_rtas_init 0x8f63ac14 has exactly one
   caller (0x8f63a3ec) with a fixed string; not reachable.
+- 2026-12-04 (device-info writers): all 7 callers of write_device_info
+  (0x8f62d934) pass the global struct 0x8f798bdc: the charger-screen /
+  off-mode / display-panel / version / meta-image / recovery-reset
+  paths. They only set +0x10/+0x14/+0x1c/+0x20/+0x60/+0xa0; device+0xe0
+  (bootmode) is never written and stays the template value 1. There is
+  no local/uninitialised buffer variant, so no logic path writes
+  FACTORY_MODE (0). FACTORY_MODE still requires RTAS perm 0x1004 or an
+  LK/TEE code-exec primitive.
