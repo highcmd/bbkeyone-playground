@@ -88,3 +88,24 @@ surface, but anchoring is expensive and blind command sweeps are unsafe
 (content-protection keys). If the next static pass does not anchor it,
 the loop should pivot to a dynamic, non-destructive surface (e.g. IFAA
 schema with the existing oracle) or reassess.
+
+## App init and callback (anchor found)
+
+- Init function **0x690** fills the TEE app descriptor at
+  **0x14DA30** (data segment) with function pointers and values:
+  +8 = 0x740 (Thumb?AArch64 callback), +16/+24/+32/+40/+56/+64/+72/+80
+  = globals or function results (bl 0x12d0, 0x12c4, 0x1458), +88 = 0x40,
+  +96 = global, +104 = 4. The VA-0 entry stub calls this init.
+- Callback **0x740** validates a framework request structure at x19:
+  - w1 (16-bit): {0xFFFE, 0xFFFF} -> 0; 0 -> proceed; other -> error;
+  - requires w3 == **0x1101** (magic/ID);
+  - requires [x19+8] == 8;
+  - builds two 64-bit values from the bytes at x19+16..31 (two
+    little-endian u64s) and calls **0xE00** with them, then calls
+    0x528 with a global.
+  This is the TEE app ABI layer (framework request), not yet the
+  user-visible command dispatcher.
+
+Next: follow 0xE00 (the actual processing of the two u64s) and the
+descriptor's other pointers; the user command dispatch likely splits
+by the values parsed there.
