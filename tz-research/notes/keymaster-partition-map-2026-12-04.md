@@ -70,3 +70,18 @@ differ.
 Next: 0x103/0x104 and the 0x203 gate semantics (syscall 0xFFFFFF87),
 or pivot back to a GhostLock-driven dynamic probe (km 0x109/0x10c
 underflow confirmation).
+
+## 0x103 EXPORT / 0x104 GENERATE first pass
+
+Both handlers (0x2db0, 0x2f04) are clones of the 0x102 VERIFY
+boilerplate: same 108-byte frame + canary, same
+`cmd_len >= 12 && rsp_len > 11` gate returning -20, same 4-byte status
+write, and the shared tag/value parser call (inner call targets differ:
+0x45596 for 0x103, 0x45356 for 0x104). No unchecked attacker-length
+copy in the first pass.
+
+Pattern so far: 0x101..0x104 are generated from one template with the
+same defensive checks; the partition keymaster build is consistent
+with the P2 verdict for the legacy commands. The remaining novel
+surface is the 0x203 gate (syscall 0xFFFFFF87) and the 0x200..0x207
+handlers.
