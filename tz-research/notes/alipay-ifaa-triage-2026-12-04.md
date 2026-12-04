@@ -322,3 +322,23 @@ the intended region - the likely cause of the T1/0x100 transport
 failure (candidate TA fault). The refined classifier (running) will
 show whether cmd8/0x100 works at baseline and whether a fresh handle
 recovers.
+
+## IMPORTANT correction: the T1/0x100 rc=-1 is likely a harness artifact
+
+Kernel `qseecom.c` `__validate_send_cmd_inputs` rejects a send when
+`cmd_req_len + resp_len > client.sb_length` (EINVAL; qseecom.c:2796/3004),
+and `sb_length` is the start_app size (0x1000). Our classifier used
+`rb[0x1000]` as the response buffer: for sl=0x100 the sum is 0x1100 >
+sb_length -> -EINVAL, while the 240-trial fuzz used `rb[0x400]`
+(sum 0x500) and passed. The observed boundary (T1/0x40 with rb 0x1000
+-> rc=0; T1/0x100 -> -1) fits a sb_length around 0x1040-0x10FF, i.e.
+the kernel length check, NOT a TA fault.
+
+So the "length-derived pointer OOB / TA crash" hypothesis is probably
+an artifact of the oversized response buffer. The parser-output
+analysis (object at rsp+cmd_len+4) is still valid, but no fault has
+been demonstrated.
+
+Fix for the next classifier run: use rb <= 0x400 (as the fuzz did),
+and log the handle's sb_length word ([h+8]) at start. Then re-test
+T=1 at sl=0x40 and sl=0x100 with valid sums.
