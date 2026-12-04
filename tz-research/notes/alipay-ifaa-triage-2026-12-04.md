@@ -445,3 +445,11 @@ E2f4  L1=0x2f4 -> zeros in the 12-word window
 Next: dump a wide window (rb+sl-0x20 .. rb+sl+0x100) for C100/D2f0 to
 locate the object and read its tag/payload; also try cmd5/6/7 with
 T=1 (the same parser may route to other IFAA operations).
+
+The 32-byte T=1 value (93ce342c...f61df125) is not present in the
+alipay TA image (neither order), so it is computed at runtime from
+device/TEE state (fuses/keys) - consistent with a device identifier
+(GetDeviceId-style) rather than a static test key. It is stable across
+reboots and returned to any HLOS client that can start the TA (our root
+client), i.e. an unauthenticated device-bound value exposure; not yet
+shown to be exploitable.
