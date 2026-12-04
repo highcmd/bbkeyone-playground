@@ -113,3 +113,30 @@ information/state oracle.
 Next (GhostLock session): HLOS probe of keymaster 0x200..0x207 with
 short buffers, cmd 0x201 first, comparing rc/status and response
 bytes; then 0x204 (milestone) and the gated ones. Non-destructive.
+
+## HLOS probe of 0x200..0x206 (2026-12-04 15:46, pid 9750)
+
+Non-destructive run in a GhostLock window, request = {cmd, zeros},
+send_cmd len 0x40, rsp 0x2000:
+
+```
+0x200 rc=0  w= 00000000 00000001 00000000 00000001 0000000a ...
+0x201 rc=0  w= fffffff1 ...                      (-15 at +0)
+0x202 rc=0  w= 00000000 00000000 fffffff1 ...    (-15 at +8)
+0x203 rc=0  w= 00000000 00000000 fffffff1 ...    (-15 at +8)
+0x204 rc=0  w= all zero (status 0)
+0x205 rc=0  w= all zero (auth-token-key path succeeds, empty blob)
+0x206 rc=0  w= fffffff1 ...                      (-15 at +0)
+```
+
+Conclusions:
+- The stub-level "0x201 is ungated here" discrepancy is NOT exploitable:
+  the handler returns -15 anyway (the state/fuse check lives inside the
+  handler or the called session code).
+- 0x200 info, 0x204 milestone and 0x205 auth-token-key are callable
+  from HLOS on the fused unit; 0x201/0x202/0x203/0x206 are denied.
+- This matches the earlier P2 observations (0x203 -15, 0x204 0).
+- 0x205 is the only un-gated vendor command returning success; with a
+  proper request (auth_type 1/2, non-zero cmd_len) it yields the
+  encapsulated auth-token key blob (relevant to the fingerprint
+  hw_auth token path, not to RPMB).
