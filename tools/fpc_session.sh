@@ -26,27 +26,33 @@ echo "--- gate ---"
 timeout 400 adb shell "sh /data/local/tmp/wait_mem.sh 45000 $GATE_MAX" 2>&1 | tail -3
 
 echo "--- stage1 ---"
-timeout 30 adb shell 'nohup /data/local/tmp/ghostlock-selinux > /data/local/tmp/selinux.log 2>&1 &'
-GW=""; GE=""; LOST=0
-for i in $(seq 1 50); do
-  st=$(timeout 6 adb get-state 2>/dev/null | tr -d '\r')
-  if [ "$st" != "device" ]; then
-    sleep 3
-    st=$(timeout 8 adb get-state 2>/dev/null | tr -d '\r')
-    if [ "$st" != "device" ]; then LOST=1; break; fi
-  fi
-  GW=$(timeout 6 adb shell '[ -f /data/local/tmp/ghost_written ] && echo yes' 2>/dev/null | tr -d '\r')
-  GE=$(timeout 6 adb shell getenforce 2>/dev/null | tr -d '\r')
-  [ "$GW" = "yes" ] && [ "$GE" = "Permissive" ] && break
-  if [ $((i % 3)) -eq 0 ]; then
-    alive=$(timeout 6 adb shell "pidof ghostlock-selinux 2>/dev/null | wc -l" 2>/dev/null | tr -d '\r')
-    [ "$alive" = "0" ] && { echo ">> selinux exploit exited without win"; break; }
-  fi
+GW=""; GE=""; LOST=0; WON=0
+for S1 in 1 2 3 4 5; do
+  timeout 30 adb shell 'nohup /data/local/tmp/ghostlock-selinux > /data/local/tmp/selinux.log 2>&1 &'
+  for i in $(seq 1 30); do
+    st=$(timeout 6 adb get-state 2>/dev/null | tr -d '\r')
+    if [ "$st" != "device" ]; then
+      sleep 3
+      st=$(timeout 8 adb get-state 2>/dev/null | tr -d '\r')
+      if [ "$st" != "device" ]; then LOST=1; break; fi
+    fi
+    GW=$(timeout 6 adb shell '[ -f /data/local/tmp/ghost_written ] && echo yes' 2>/dev/null | tr -d '\r')
+    GE=$(timeout 6 adb shell getenforce 2>/dev/null | tr -d '\r')
+    [ "$GW" = "yes" ] && [ "$GE" = "Permissive" ] && { WON=1; break; }
+    if [ $((i % 3)) -eq 0 ]; then
+      alive=$(timeout 6 adb shell "pidof ghostlock-selinux 2>/dev/null | wc -l" 2>/dev/null | tr -d '\r')
+      [ "$alive" = "0" ] && { echo ">> selinux exploit exited without win (launch $S1)"; break; }
+    fi
+    sleep 2
+  done
+  [ "$LOST" = "1" ] && break
+  [ "$WON" = "1" ] && break
+  timeout 10 adb shell 'pkill -f ghostlock-selinux 2>/dev/null; true' >/dev/null 2>&1
   sleep 2
 done
-echo ">>>> GE=[$GE] GW=[$GW] lost=$LOST"
+echo ">>>> GE=[$GE] GW=[$GW] lost=$LOST won=$WON"
 if [ "$LOST" = "1" ]; then echo STAGE1_REBOOT; exit 5; fi
-if [ "$GE" != "Permissive" ] && [ "$GW" != "yes" ]; then
+if [ "$WON" != "1" ]; then
   echo NO_WIN
   timeout 20 adb shell "pkill -f /data/local/tmp/qsee3 2>/dev/null; true" >/dev/null 2>&1
   exit 3
