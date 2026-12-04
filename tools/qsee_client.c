@@ -80,6 +80,7 @@ static int g_fpc_fsdb;
 static int g_ta_enum;
 static int g_ifaa;
 static int g_ifaa_fuzz;
+static int g_km_probe;
 static int g_net_fd = -1;
 static const char *g_seq;
 static const char *g_go_path = "/data/local/tmp/root_go";
@@ -4356,6 +4357,38 @@ static void ifaa_fuzz_probe(FILE *o)
     QSEECom_shutdown_app(&h);
 }
 
+/* Keymaster vendor commands 0x200..0x206 from HLOS (non-destructive
+ * first pass): zero request, short len, full response dump. Gated by
+ * --km-probe. 0x207 (inline parser) and destructive IDs are excluded. */
+static void km_probe_cmds(FILE *o)
+{
+    char ln[640];
+    static uint8_t sb[0x400], rb[0x2000];
+    static const uint32_t cmds[] = { 0x200, 0x201, 0x202, 0x203, 0x204, 0x205, 0x206 };
+    struct QSEECom_handle *h = NULL;
+    int sr = QSEECom_start_app(&h, "/firmware/image", "keymaster", 0xA000);
+    snprintf(ln, sizeof(ln), "== kmp start rc=%d h=%p errno=%d\n", sr, (void *)h, errno);
+    fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+    if (sr != 0 || !h) return;
+    for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
+        memset(sb, 0, sizeof(sb));
+        memset(rb, 0, sizeof(rb));
+        put32(sb, 0, cmds[i]);
+        errno = 0; send_alarmed = 0; alarm(8);
+        int rc = QSEECom_send_cmd(h, sb, 0x40, rb, sizeof(rb));
+        alarm(0);
+        int n = 0;
+        n += snprintf(ln + n, sizeof(ln) - n,
+                      "== kmp cmd=%#06x rc=%d errno=%d alarm=%d w=", cmds[i], rc, errno, send_alarmed);
+        for (int w = 0; w < 8 && n < (int)sizeof(ln) - 12; w++)
+            n += snprintf(ln + n, sizeof(ln) - n, "%08x", *(uint32_t *)(rb + 4 * w));
+        n += snprintf(ln + n, sizeof(ln) - n, "\n");
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        if (rc < 0 || send_alarmed) break;
+    }
+    QSEECom_shutdown_app(&h);
+}
+
 /* TA reachability inventory: start_app/shutdown only, no commands.
  * Gated by --ta-enum. */
 static void ta_enum_probe(FILE *o)
@@ -4973,6 +5006,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--ta-enum")) g_ta_enum = 1;
         else if (!strcmp(argv[i], "--ifaa")) g_ifaa = 1;
         else if (!strcmp(argv[i], "--ifaa-fuzz")) g_ifaa_fuzz = 1;
+        else if (!strcmp(argv[i], "--km-probe")) g_km_probe = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--seq") && i + 1 < argc) g_seq = argv[++i];
@@ -5102,6 +5136,20 @@ int main(int argc, char **argv) {
         setvbuf(fo, NULL, _IONBF, 0);
         fprintf(fo, "== ifaa uid=%d pid=%d\n", getuid(), getpid());
         ifaa_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
+
+    /* Keymaster vendor command probe (non-destructive first pass). */
+    if (g_km_probe) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_inj_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== km-probe uid=%d pid=%d\n", getuid(), getpid());
+        km_probe_cmds(fo);
         fclose(fo);
         sync();
         return 0;
