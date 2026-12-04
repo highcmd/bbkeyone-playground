@@ -109,3 +109,27 @@ schema with the existing oracle) or reassess.
 Next: follow 0xE00 (the actual processing of the two u64s) and the
 descriptor's other pointers; the user command dispatch likely splits
 by the values parsed there.
+
+## Shared serializer/type registry (same framework as IFAA)
+
+At 0xECC there is the same type dispatcher seen in the IFAA TA
+(`cmp w0,#254; sub w9,w0,#11; cmp #43; ldrsw table` at 0x1030). Each
+ID 11..54 jumps to a tiny stub that loads a 16-byte descriptor object
+and jumps to 0xF2C, which returns `(descr[0], descr[8])` and lazily
+initializes it through 0xE2C / the global pointer at 0x14DAD0 (set by
+the 0xE00 trampoline from the app init). Many IDs share the default
+0xF54 (unsupported).
+
+Descriptor addresses (data segment):
+- id11 0x14DB10, id12 0x14DAF0, id15 0x14DB00, id16 0x14DB30,
+  id17 0x14DBC0, id19 0x14DBA0, id20 0x14DB70, id21 0x14DC00,
+  id23 0x14DBB0, id25 0x14DB90, id26 0x14DC10, id28 0x14DB40,
+  id43 0x14DB20, id45 0x14DB60, id48 0x14DB50;
+- id51 0x14CB80, id52 0x14CBF0, id53 0x14CBD0, id54 0x14CBE0
+  (page 0x14C000).
+
+This is the same Qualcomm serializer/registry library whose 32-bit
+variant appears in IFAA (dispatcher 0x2710, descriptors around
+0x1A2A4). Decoding the descriptor contents (after factory init) or the
+factor 0xE2C would explain both TAs' wire formats. Next iteration:
+disassemble 0xE2C and the factory path at 0x14DAD0.
