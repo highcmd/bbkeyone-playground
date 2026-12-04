@@ -216,3 +216,18 @@ buffer pointer at [sp+40]/[sp+44] and calls 0x...8872 to parse it.
 Next: once the running probe confirms T1..T8 statuses, extend the
 payload with a small non-empty buf1 (e.g., an 8-byte all-zero buffer)
 to reach the inner length checks, then fuzz the inner parsers.
+
+## Inner buffer parser (T2 path, 0x96E8)
+
+0x96E8 receives a `{ptr, len}` pair, allocates a ~1464-byte parse
+context and calls the runtime serializer with a schema literal; it
+then queries the parsed tree by property ID (`movw r1,#32771` =
+0x8003 through bl 0x...5208) and processes [obj+4]. So the inner
+buf1/buf2 payloads are again **runtime-serializer property trees**
+(property IDs like 0x8003), not a format recoverable from the TA image.
+
+Consequence: reaching the IFAA deep parsers requires valid serialized
+property trees produced by that runtime serializer; the TA image only
+contains the schema literals and the property IDs used. Dynamic
+inference would need many oracle-guided guesses, and the payoff is
+still a TA code-exec, not directly RPMB.
