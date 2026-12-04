@@ -48,3 +48,23 @@ at r0 (r9):
 Harness: qsee_client currently lacks an alipay transport mode; add
 `--ifaa` with (cmd,subcmd,payload) and a plain QSEECom send (alipay
 uses the normal send_cmd ABI; start_app buffer 0x1000 worked).
+
+## First contact (2026-12-04 01:36, pid 9751, root window)
+
+`--ifaa` start_app("alipay",0x1000) ok, then plain
+`QSEECom_send_cmd(h, {u32 cmd, u32 sub, zeros}, 0x20, rb, 0x1000)`:
+
+```
+cmd=3 sub=0 rc=0 alarm=0  all rb words 0
+cmd=9 sub=0 rc=0 alarm=0  all rb words 0
+cmd=5 sub=0 rc=0 alarm=0  all rb words 0
+```
+
+No crash, no alarm. The zero words are expected at rb[0..0x1f]: the cmd3
+branch writes a status `-1` at `rsp + req_len` (`str r3,[r4,r5]` with
+r5 = request length) — at 0x20, outside the words logged. The enhanced
+probe (commit 23618c0) dumps rb[0..0x5f] and sweeps cmd 3..9 with
+sub 0..7 (cmd3/5), then cmd6/7/8/9 sub 0, req_len 0x40.
+
+Wanted: the per-command status word at rb+req_len and any nonzero
+payload, to confirm the request layout before touching the parsers.
