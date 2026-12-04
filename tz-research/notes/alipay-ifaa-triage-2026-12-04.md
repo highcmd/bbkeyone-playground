@@ -518,3 +518,31 @@ Next classifier (--ifaa-bound2): continue after rc<0, run the cmd8
 oracle after every send, sweep sl = 0x400..0x1080 step 0x100 with
 rsp_len 8 and 0x40, and log the first 0x40 response bytes at rsp_len
 0x40 to locate the header/object for large sl.
+
+## *** TA CRASH at cmd_len=0x800 (2026-12-04 20:11, pid 9599) ***
+
+--ifaa-bound2, cmd3 T=1, total_len=24, rsp_len=8:
+
+```
+sl=0x400 rc=0 r={0,0x38,...}
+sl=0x500 rc=0 r={0,0x38,...}
+sl=0x600 rc=0 r={0,0x38,...}
+sl=0x700 rc=0 r={0,0x38,...}
+sl=0x800 rc=-1 r=zeros  -> cmd8 ORACLE FAILED (TA unresponsive)
+```
+
+- The probe continued after rc<0 by design; the oracle after the
+  0x800 send returned good=0, i.e. the TA stopped answering.
+- Boundary is the request length: 0x700 works, 0x800 kills the TA.
+  kernel checks pass for both (cmd+resp <= 0x1080). There was no alarm
+  (the send returned normally with -1); the TA simply died.
+- This is a reproducible length-triggered TA crash (DoS at minimum;
+  candidate memory-safety bug: the output object placement is
+  rsp+cmd_len+4 and the capacity check only bounds the object length,
+  so at cmd_len near 0x800 some internal buffer/limit is crossed).
+
+Next classifier (--ifaa-crash2): on the same boot, after sl=0x800
+crash try a fresh start_app + oracle (global TA death vs instance);
+narrow sl = 0x7f0/0x7f8/0x7fc/0x800/0x804/0x808; vary rsp_len
+(8/0x40/0x400) to see the interaction; record whether other TAs
+(blackber/keymaster) remain alive.
