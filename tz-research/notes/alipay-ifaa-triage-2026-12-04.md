@@ -68,3 +68,29 @@ sub 0..7 (cmd3/5), then cmd6/7/8/9 sub 0, req_len 0x40.
 
 Wanted: the per-command status word at rb+req_len and any nonzero
 payload, to confirm the request layout before touching the parsers.
+
+## Sweep result: cmd8 is a working oracle (2026-12-04 01:45, pid 9878)
+
+Request = `{u32 cmd, u32 sub, zeros}`, req_len 0x40, rsp 0x1000.
+The shared buffer is both request and response; the TA writes a return
+code at `rsp + req_len` (0x40) and response data at `rsp+0`.
+
+| cmd | sub | rc | status @0x40 | response |
+|---|---|---|---|---|
+| 3 | 0..7 | 0 | ffffffff (-1) | zeros |
+| 5 | 0..7 | 0 | fffffffe (-2) | zeros |
+| 6 | 0 | 0 | fffffffe (-2) | zeros |
+| 7 | 0 | 0 | ffffffff (-1) | zeros |
+| 8 | 0 | 0 | 00000000 | `{0, 12, 0x58, 0, 0x33f6be4c}` |
+| 9 | 0 | 0 | 00000000 | zeros |
+
+cmd8 branch (0xbae) calls 0x197c; on success 0xc98 builds:
+`rsp+4=0x0c (len)`, bytes at rsp+5..7=0, `rsp+8=u32@0x16ffe (0x58)`,
+`rsp+12=u32@0x17000 (0)`, `rsp+16=0xcc0() (0x33f6be4c, fresh per call)`.
+`0x16ffe` is the boundary of the code/data segments — a version/info
+struct `{version=0x58, field=0}`. This is the safe liveness oracle.
+
+The other commands return -1/-2 with a zero payload: their request
+layout needs more fields (likely an input length/pointer or a
+protocol header at offset 8), which the static branch code at
+0xbf6/0xc78/0xcc8 parses next.
