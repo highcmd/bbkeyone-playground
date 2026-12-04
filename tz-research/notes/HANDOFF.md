@@ -241,3 +241,26 @@ Full detail: `tz-research/notes/bide-auth-2026-12-02.md`.
   deeper keymaster parser pass.
 - Sessions: device has no screen lock; GhostLock retry batches run
   unattended (success ~1/10–1/3 per attempt). Logs and notes committed.
+
+## 2026-12-04 evening — IFAA protocol breakthrough
+
+- Request format: {u32 cmd, u32 total_len (=payload+8), payload@+8}.
+- Payload: {u32 skip, u32 L1, buf1[L1], u32 L2, buf2[L2], u32 TYPE}
+  (parser 0x722c; L=u32 LE via helper 0x950C).
+- TYPE 1..8 dispatch (tbh 0x7312): T1=0x7326, T2=0x740c, T4=0x7636,
+  T8=0x7698, T3/5/6/7=0x755c (default).
+- The parser writes an output object at rsp+cmd_len+4 (status tag
+  0x7A0000XX). T=1 returns a 0x30-byte object with header
+  {0,0x30,0x00020001,0x00040003} (static u16 descriptor blob) and a
+  32-byte runtime/device-bound value (93ce342c...), identical across
+  inputs/reboots, not in the TA image (GetDeviceId-like). Other types
+  return status-only objects.
+- Harness gotcha: kernel qseecom rejects cmd_len+resp_len > sb_length
+  (start_app size, here 0x1080). Use rb<=0x400 for sl=0x100 sends; the
+  earlier "T1/0x100 crash" was this artifact.
+- fpc_session.sh stage1 now retries the SELinux exploit up to 5 times
+  per boot (stochastic race; GhostLock success varies 1/8..1/2).
+
+Next: wide-window dump results (object position for large L1; cmd
+5/6/7 with T=1), then decide whether any input-dependent/MAC behaviour
+or memory-safety surface exists in T1/T2.
