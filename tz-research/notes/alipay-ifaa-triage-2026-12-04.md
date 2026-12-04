@@ -460,3 +460,28 @@ data blob at VA ~0x18114 (file 0x1b024): a u16 sequence
 i.e. a version/type descriptor template. The 32-byte payload itself is
 runtime-derived (not in the image), consistent with a device-bound
 identifier produced by a TEE service call inside the T1 handler.
+
+## Wide-window results: object offset grows with cmd_len (OOB candidate)
+
+```
+c3base   sl=0x40  total=0x18 -> obj header/0x30 at 0x48 (obj at sl+4)
+c3C100   sl=0x118 total=0x118-> 0x30 at 0x148 (obj at sl+0x2c)
+c3D2f0   sl=0x308 total=0x308-> 0x30 at 0x348 (obj at sl+0x3c)
+c5base   cmd5 T=1 -> WMCL + 0x58 + 16-byte value (own response, ignores parser)
+c6base   st=fffffffe (-2)
+c7base   st=ffffffff (-1)
+```
+
+The parser writes its output object at an offset that grows with
+cmd_len (rsp+cmd_len+4); the capacity check in the epilogue bounds
+only the object *length* (rsp_len-4), not the placement. With
+sb_len=0x1080 and the kernel rule cmd_len+resp_len<=sb_len, a large
+cmd_len and a small resp_len place the object past the end of the
+shared buffer:
+
+cmd_len=0x1078, resp_len=8 -> object at base+0x107C..0x10AC
+(up to ~0x2c bytes beyond the 0x1080 buffer end).
+
+This is a candidate OOB write in TEE memory (object content: status,
+length, static tags, 32-byte device value). Next probe: vary cmd_len
+(0x400..0x1078) with rbuf_len=8 and watch for a TA fault/oracle loss.
