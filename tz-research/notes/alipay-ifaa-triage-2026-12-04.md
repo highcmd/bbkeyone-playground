@@ -627,3 +627,28 @@ Fine-bisect model detail: the T=1 output object is 0x30 bytes
 if it is 0x38, the first overflow is at 0x7c5 (0x7c4+4+0x38=0x800,
 so 0x7c8 crashes). The fine list contains 0x7c8 and 0x7cc/0x7cd, so
 the first crash position resolves the write extent.
+
+## CONFIRMED: first crash at cmd_len=0x7c8 (2026-12-04 22:29, pid 9327)
+
+```
+sl=0x7c0 rl=8 rc=0 alive=1
+sl=0x7c8 rl=8 rc=-1 alive=0  -> CRASH
+```
+
+Threshold model confirmed: the response object is 0x38 bytes and is
+written at base+cmd_len+4 into a TA-internal **0x800-byte buffer**
+without a bound check. 0x7c4+4+0x38 = 0x800 exactly; 0x7c5 is the
+first overflowing byte, so 0x7c8 (first tested above 0x7c4) crashes.
+The write extent is at least 0x38 (not 0x30 - the extra 8-byte element
+counts).
+
+This is a reproducible attacker-length-driven out-of-bounds write in a
+TEE TA (DoS confirmed; potential memory-corruption primitive). The
+kernel allows cmd_len up to ~0x1078 with a tiny rsp_len, i.e. the
+object could be written up to ~0x2B8 bytes past the 0x800 buffer.
+
+Next: repeat with rsp_len=0x40 via /data/local/tmp/ifaa_rl (capacity
+0x3c >= object 0x38, so the normal path instead of the capacity-error
+path) and test TYPE=2 to compare; then test lengths just above 0x7c4
+(0x7c5/0x7c6) and whether the TA guard is a page/结构 fault vs a
+controlled overflow.
