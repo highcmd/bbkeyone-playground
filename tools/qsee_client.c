@@ -90,6 +90,7 @@ static int g_ifaa_bound2;
 static int g_ifaa_crash2;
 static int g_ifaa_bisect;
 static int g_ifaa_teelog;
+static int g_tzlog;
 static int g_km_probe;
 static int g_net_fd = -1;
 static const char *g_seq;
@@ -4882,9 +4883,12 @@ static void ifaa_teelog_dump(FILE *o, const char *path)
         return;
     }
     static uint8_t b[16384];
+    errno = 0; send_alarmed = 0; alarm(6);
     ssize_t n = read(fd, b, sizeof(b));
+    alarm(0);
+    int was = send_alarmed;
     close(fd);
-    snprintf(ln, sizeof(ln), "== ifaalt %s size=%ld\n", path, (long)n);
+    snprintf(ln, sizeof(ln), "== ifaalt %s size=%ld alarm=%d errno=%d\n", path, (long)n, was, errno);
     fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
     if (n <= 0) return;
     ssize_t start = n > 1200 ? n - 1200 : 0;
@@ -4922,6 +4926,21 @@ static void ifaa_teelog_probe(FILE *o)
     ifaa_teelog_dump(o, "/sys/kernel/debug/qseecom/qsee_log");
     ifaa_oracle_h(h, o, "post");
     QSEECom_shutdown_app(&h);
+}
+
+/* Healthy-state TEE debug-log dump (timeout-protected reads). --tzlog */
+static void tzlog_probe(FILE *o)
+{
+    char ln[256];
+    struct QSEECom_handle *h = NULL;
+    int sr = QSEECom_start_app(&h, "/firmware/image", "alipay", 0x1000);
+    snprintf(ln, sizeof(ln), "== tzlog start rc=%d h=%p errno=%d\n", sr, (void *)h, errno);
+    fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+    if (sr == 0 && h) ifaa_oracle_h(h, o, "baseline");
+    ifaa_teelog_dump(o, "/sys/kernel/debug/tzdbg/qsee_log");
+    ifaa_teelog_dump(o, "/sys/kernel/debug/tzdbg/general");
+    ifaa_teelog_dump(o, "/sys/kernel/debug/tzdbg/log");
+    if (h) QSEECom_shutdown_app(&h);
 }
 
 /* TA reachability inventory: start_app/shutdown only, no commands.
@@ -5551,6 +5570,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--ifaa-crash2")) g_ifaa_crash2 = 1;
         else if (!strcmp(argv[i], "--ifaa-bisect")) g_ifaa_bisect = 1;
         else if (!strcmp(argv[i], "--ifaa-teelog")) g_ifaa_teelog = 1;
+        else if (!strcmp(argv[i], "--tzlog")) g_tzlog = 1;
         else if (!strcmp(argv[i], "--km-probe")) g_km_probe = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
@@ -5653,6 +5673,20 @@ int main(int argc, char **argv) {
         fprintf(fo, "== fpc-realgrab%s uid=%d pid=%d\n",
                 g_fpc_realgrab_loop ? "-loop" : "", getuid(), getpid());
         fpc_realgrab_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
+
+    /* Healthy TEE debug-log dump. */
+    if (g_tzlog) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_inj_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== tzlog uid=%d pid=%d\n", getuid(), getpid());
+        tzlog_probe(fo);
         fclose(fo);
         sync();
         return 0;
