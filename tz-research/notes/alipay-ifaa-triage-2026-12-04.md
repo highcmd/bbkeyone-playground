@@ -254,3 +254,35 @@ Next session (classifier): same request, then (a) fresh start_app +
 cmd8 oracle in the same window; (b) repeat with sbuf_len 0x40/0x18;
 (c) T=2..8; (d) minimal T=1 variants. Determine whether the TA is dead
 (crash primitive) and which field triggers it.
+
+## Crash classifier result (2026-12-04 17:43, pid 9662)
+
+```
+start alipay rc=0
+send T1/100  rc=-1     oracle-after rc=-1
+send T1/40   rc=0 w4=0x38   oracle rc=-1
+send T1/18   rc=0 w4=0x38   oracle rc=-1
+send T2/100  rc=-1     oracle rc=-1
+send T3/100  rc=-1     ...
+send T4/100  rc=-1
+send T8/100  rc=-1
+send ctrl total=8 sl=0x100 rc=-1
+```
+
+Key observations:
+- Every send with sbuf_len 0x100 after the first T1/100 returns -1,
+  including the cmd8 oracle that had worked in the 240-trial fuzz
+  (which used sl=0x100). Sends with sl 0x40/0x18 still return rc=0
+  with a 0x38 response word.
+- So the first structured T=1 request with a 0x100-long buffer appears
+  to break the client/TA state; the failure is length-dependent and
+  persists for 0x100 sends. This is a candidate TA fault (or a kernel
+  QSEECom length/state rejection), not yet a proven memory bug.
+- Cannot distinguish TA death vs per-handle state from this run.
+
+Refined classifier (next session):
+1. start; cmd8 oracle with sl=0x100 first (control),
+2. T1 with sl=0x40, oracle 0x100 (does T1/40 alone break it?),
+3. T1 with sl=0x100, oracle 0x100,
+4. fresh start_app + oracle (per-client vs global),
+5. same T=1 at sl=0x40 again, and a total=8 control at sl=0x40.
