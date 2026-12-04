@@ -342,3 +342,33 @@ been demonstrated.
 Fix for the next classifier run: use rb <= 0x400 (as the fuzz did),
 and log the handle's sb_length word ([h+8]) at start. Then re-test
 T=1 at sl=0x40 and sl=0x100 with valid sums.
+
+## Fixed classifier run (2026-12-04 18:20, pid 9640) - artifact confirmed
+
+Handle `sb_len = 4224 (0x1080)`, exactly explains the earlier boundary:
+sl=0x40 + rb=0x1000 = 0x1040 passes; sl=0x100 + 0x1000 = 0x1100 is
+rejected by the kernel length check.
+
+With rb=0x400 (valid sums):
+
+```
+baseline cmd8/0x100           rc=0 good=1 (w4=0x0c w8=0x58)
+T1/0x40  (total 24)           rc=0 w4=0x38   oracle good
+T1/0x100 (total 24)           rc=0 w4=0x38   oracle good
+fresh handle                  rc=0 good=1
+T1/sl14  (total 24 > sl)      rc=0 w4=0x08   oracle good
+T1/sl10  (total 24 > sl)      rc=0 w4=0x08   oracle good
+ctrl total=8                  rc=0 st=0x7a000003 w4=0x3fc
+```
+
+Conclusions:
+- No TA fault: the earlier -1 was purely the kernel's
+  cmd_req_len+resp_len check. The structured payload `{0,0,0,T}` is
+  accepted and the parser runs (w4=0x38).
+- When sbuf_len < declared total_len the TA reads the TYPE field
+  beyond the copied bytes and takes the other path (w4=0x08) - a
+  behavioural length-trust observation, no crash.
+- The parser writes its output object at rsp+cmd_len+4, which our
+  logging did not dump (only rb+0/4/8). Next probe: dump
+  rb+cmd_len+4..+0x40 for T=1..8 and both lengths to read the 0x7A
+  status/tag and payload.
