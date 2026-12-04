@@ -4832,9 +4832,15 @@ static void ifaa_bisect_probe(FILE *o)
         0x700, 0x780, 0x7c0, 0x7e0, 0x7f0, 0x7f8, 0x7fc, 0x7fe, 0x7ff, 0x800
     };
     struct QSEECom_handle *h = NULL;
+    uint32_t rl = 8;
+    {
+        int rf = open("/data/local/tmp/ifaa_rl", O_RDONLY);
+        if (rf >= 0) { char b[32]; ssize_t n = read(rf, b, sizeof(b)-1); close(rf);
+            if (n > 0) { b[n]=0; rl = (uint32_t)strtoul(b, NULL, 0); } }
+    }
     int sr = QSEECom_start_app(&h, "/firmware/image", "alipay", 0x1000);
-    snprintf(ln, sizeof(ln), "== ifaab3 start rc=%d h=%p sb_len=%u errno=%d\n",
-             sr, (void *)h, h ? *(uint32_t *)((char *)h + 8) : 0, errno);
+    snprintf(ln, sizeof(ln), "== ifaab3 start rc=%d h=%p sb_len=%u rl=%#x errno=%d\n",
+             sr, (void *)h, h ? *(uint32_t *)((char *)h + 8) : 0, rl, errno);
     fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
     if (sr != 0 || !h) return;
     if (!ifaa_oracle_h(h, o, "baseline")) {
@@ -4846,11 +4852,11 @@ static void ifaa_bisect_probe(FILE *o)
         memset(sb, 0, sizeof(sb)); memset(rb, 0, sizeof(rb));
         put32(sb, 0, 3); put32(sb, 4, 24); put32(sb, 20, 1);
         errno = 0; send_alarmed = 0; alarm(8);
-        int rc = QSEECom_send_cmd(h, sb, sl, rb, 8);
+        int rc = QSEECom_send_cmd(h, sb, sl, rb, rl);
         alarm(0);
         int good = ifaa_oracle_h(h, o, "post");
-        snprintf(ln, sizeof(ln), "== ifaab3 sl=%#x rc=%d alarm=%d alive=%d first=%08x\n",
-                 sl, rc, send_alarmed, good, *(uint32_t *)rb);
+        snprintf(ln, sizeof(ln), "== ifaab3 sl=%#x rl=%#x rc=%d alarm=%d alive=%d first=%08x\n",
+                 sl, rl, rc, send_alarmed, good, *(uint32_t *)rb);
         fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
         if (!good || send_alarmed) {
             snprintf(ln, sizeof(ln), "== ifaab3 CRASH at sl=%#x (prev ok)\n", sl);
