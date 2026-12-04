@@ -278,3 +278,12 @@ or memory-safety surface exists in T1/T2.
   after the crash hangs the reader in _disp_log_stats/tzdbgfs_read.
 - Not an unlock path by itself (no code exec demonstrated, content
   fixed). Remaining direct unlock path is still LK code execution.
+
+### Agreed autonomous plan (2026-12-05 ~00:55)
+
+1. One cheap test to classify the IFAA 0x800 crash as guard vs fault
+   (TA restart timing/behaviour), then close that thread.
+2. Then mdtp / securemm dispatcher anchoring (rich AArch64/32-bit
+   parsers) as the main remaining TEE surface.
+3. Residual LK command-dispatch/USB audit.
+Loop stays active; every iteration: notes + commit, no user prompts.
