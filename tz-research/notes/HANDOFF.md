@@ -264,3 +264,17 @@ Full detail: `tz-research/notes/bide-auth-2026-12-02.md`.
 Next: wide-window dump results (object position for large L1; cmd
 5/6/7 with T=1), then decide whether any input-dependent/MAC behaviour
 or memory-safety surface exists in T1/T2.
+
+### IFAA crash finding (2026-12-04 late)
+
+- Reproducible per-boot TA DoS: cmd3 T=1 with cmd_len in (0x7c0,0x7c4]
+  and a small rsp_len crashes the alipay TA (send rc=-1, oracle dead,
+  fresh start_app rc=0 but TA dead until reboot; keymaster/TEE healthy).
+- Boundary model: the parser writes a ~0x38-0x3c response object at
+  rsp+cmd_len+4 into a TA-internal 0x800-byte buffer without a placement
+  bound check; crossing 0x800 kills the TA. The threshold is
+  independent of rsp_len in this range.
+- Guard-vs-fault unresolved: reading /sys/kernel/debug/tzdbg/qsee_log
+  after the crash hangs the reader in _disp_log_stats/tzdbgfs_read.
+- Not an unlock path by itself (no code exec demonstrated, content
+  fixed). Remaining direct unlock path is still LK code execution.
