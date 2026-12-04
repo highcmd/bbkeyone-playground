@@ -51,3 +51,22 @@ differ.
 2. Audit the 0x203 handler's buffer registration and RPMB write.
 3. Then the un-audited command handlers: 0x101/0x102/0x103/0x104/
    0x105/0x106/0x107/0x10b/0x111/0x112/0x113.
+
+## First-pass audit of un-audited handlers
+
+- 0x101 SIGN @0x2b3c: prologue zeroes a 108-byte stack frame and stores
+  a canary; requires cmd_len >= 4 and rsp_len > 11, else returns -20;
+  parses via the shared tag/value routine (bl 0x72990/0x45898), writes
+  a 4-byte status to rsp, returns the status.
+- 0x102 VERIFY @0x2c5c: identical prologue; requires cmd_len >= 12 and
+  rsp_len > 11; parses two u32 fields from req+4/+8 and calls the
+  shared parser 0x45596; writes a 4-byte status; no unchecked copy of
+  the attacker length in this pass.
+- Both use the same generated validation pattern and the shared
+  tag/value parser that the P2 audit already found bounds-checked.
+  Conclusion so far: the partition build matches the aboot build's
+  defensive behaviour for these commands; no new write primitive.
+
+Next: 0x103/0x104 and the 0x203 gate semantics (syscall 0xFFFFFF87),
+or pivot back to a GhostLock-driven dynamic probe (km 0x109/0x10c
+underflow confirmation).
