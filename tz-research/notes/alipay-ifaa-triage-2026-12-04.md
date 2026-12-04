@@ -563,3 +563,26 @@ header) crossing a 0x800-byte buffer/limit. This is the leading
 memory-safety hypothesis for the crash; the running --ifaa-crash2
 classifier will show whether the TA reloads and whether rsp_len
 changes the trigger.
+
+## Crash classification 2 (2026-12-04 20:20, pid 9638)
+
+```
+start alipay rc=0
+case0 sl=0x800 rl=8 -> rc=-1, oracle FAIL -> CRASH=1
+case1..7: start_app rc=0 each, but every pre-oracle FAILs
+keymaster start=0 rc=0 w0=0 (TEE alive)
+```
+
+- The 0x800 crash is persistent for the boot: after it, fresh
+  start_app of alipay returns rc=0 but the TA never answers commands
+  again (broken instance/reload state). Other TAs (keymaster) and the
+  TEE itself remain healthy.
+- So it is a robust per-boot TA DoS, not a TEE-wide crash. The
+  boundary is between 0x700 (survives) and 0x800 (dies).
+- The classifier design poisoned later cases (case0 crashed first);
+  future runs must test ascending and stop at the first crash.
+
+Next: --ifaa-bisect (ascending sl 0x700..0x800, rl=8, same handle,
+stop on oracle failure) to find the exact threshold; then a separate
+boot with rl=0x40/0x400. If the threshold is an off-by-one at a 0x800
+buffer, the crash is a strong memory-safety candidate.
