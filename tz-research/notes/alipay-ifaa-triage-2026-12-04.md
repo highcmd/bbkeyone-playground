@@ -164,3 +164,31 @@ deserializer (0x7bc) reads four fields with tags 0,2,1,3; fields 2 and
 3 are 4-byte integers, fields 0/1 are structured. Next: determine the
 wire encoding (tag byte/word + length) and send a minimal valid
 structure, then fuzz within the schema.
+
+## Payload wire format decoded (2026-12-04)
+
+The real payload parser is **0x722c** (called by cmd3/5/6/7 via the
+0xbf6 path with `(req+8, total_len-8)`). The length helper **0x950C**
+is a plain little-endian u32 reader (ldrb x4 + orr). Layout:
+
+```
+payload+0          u32 unknown (skipped by this parser)
+payload+4          u32 L1
+payload+8          buf1[L1]
+payload+8+L1       u32 L2
+payload+12+L1      buf2[L2]
+payload+12+L1+L2   u32 TYPE          (1..8 dispatch via tbh; >15/63/
+                                       127/255 have special paths)
+payload+16+L1+L2   type-specific data
+```
+
+So a minimal structured payload is 16 bytes: `{0, 0, 0, TYPE}` with
+request total_len = 24. With zeros the parser always fell into the
+type-0 default, which is why the 240-trial random fuzz never reached
+the handlers. The TYPE 1..8 dispatch is the IFAA operation selector
+(two buffers + type: likely handle/challenge + operation).
+
+Next: implement `--ifaa-tlv` sending cmd 3/5/6/7 with
+`{0,0,0,T}` for T=1..8 (and a few L1/L2 variants), sbuf_len 0x100,
+status at rb+0x100, cmd8 oracle after each. This should open the real
+IFAA parsers.
