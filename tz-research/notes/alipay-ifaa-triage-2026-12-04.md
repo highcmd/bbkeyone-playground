@@ -141,3 +141,26 @@ Interpretation:
 Next: decode the three schema descriptors used by 0x7bc/0x4448 (the
 stack descriptor at 0xd64 references schema pointers and tags) to
 synthesize a minimal valid TLV for cmd6/cmd7, then fuzz the parsers.
+
+## Oracle-guided payload fuzz: 240/240 survive (2026-12-04 10:15, pid 9470)
+
+`--ifaa-fuzz`: cmds 3..7 cycling, total_len in {8,9,12,16,0x20,0x40,
+0x80,0x100}, four payload patterns (zeros, 0xff, tag/len guess,
+LCG-random); a cmd8 oracle after every trial (480 TA ops in one
+window). Result: **no crash, no alarm, no oracle failure**; the root
+window survived the whole run.
+
+Deterministic observations:
+- cmd3: status marker `0x7a000003` (len 8) / `0x7a000004` (len 16);
+  response word @4 = rsp_len-4 (0x3fc with rsp_len 0x400).
+- cmd5: @4 response length grows with the input total (12->0x3c,
+  64->0x6c); body magic `WMCL` + version 0x58 + 16 fresh random bytes.
+- cmd4/cmd6/cmd7 remain -1/-2 for every malformed payload.
+- cmd9: success, empty.
+
+Interpretation: the outer length gate and the serializer reject all
+random payloads; the deep parsers need a valid schema encoding. The
+deserializer (0x7bc) reads four fields with tags 0,2,1,3; fields 2 and
+3 are 4-byte integers, fields 0/1 are structured. Next: determine the
+wire encoding (tag byte/word + length) and send a minimal valid
+structure, then fuzz within the schema.
