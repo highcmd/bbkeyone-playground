@@ -485,3 +485,12 @@ cmd_len=0x1078, resp_len=8 -> object at base+0x107C..0x10AC
 This is a candidate OOB write in TEE memory (object content: status,
 length, static tags, 32-byte device value). Next probe: vary cmd_len
 (0x400..0x1078) with rbuf_len=8 and watch for a TA fault/oracle loss.
+
+Ambiguity for the boundary test: in all wide-window cases total_len ==
+sbuf_len (C100: 0x118/0x118, D2f0: 0x308/0x308), so the observed
+placement (~total+0x2c) does NOT distinguish whether the parser uses
+the declared total_len (safe: object at 0x44 for a small total) or the
+copied cmd_len/sbuf_len (OOB: object at base+0x107C). The running
+--ifaa-bound probe (total=24, sl up to 0x1078, rsp_len=8) resolves it:
+a TA fault/oracle loss at large sl means the placement follows sl and
+is an OOB write; surviving all cases means it follows total_len.
