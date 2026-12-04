@@ -763,3 +763,8 @@ artifacts (RTAS response / EDL Firehose) that are not available.
   no local/uninitialised buffer variant, so no logic path writes
   FACTORY_MODE (0). FACTORY_MODE still requires RTAS perm 0x1004 or an
   LK/TEE code-exec primitive.
+- 2026-12-04 (template bytes): dumped device template at 0x8f798bdc from
+  the image: magic "ANDROID-BOOT!", +0x10=1, +0x14=0, +0x18=0, +0x1c=1,
+  +0x60/+0xa0 strings empty, +0xe0=1. This confirms +0xe0=PRODUCT/bootmode
+  in the shipped record; a write primitive that sets +0xe0=0 and calls
+  write_device_info would commit FACTORY_MODE to RPMB record 2012.
