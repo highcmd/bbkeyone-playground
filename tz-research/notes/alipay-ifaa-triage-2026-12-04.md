@@ -418,3 +418,30 @@ skip/L2 to see whether the 32-byte value depends on the inputs (a
 MAC/hash oracle), and whether malformed lengths near the bounds change
 the response. This is the first reachable IFAA data path with an
 input-dependent output.
+
+## T=1 input-independence (2026-12-04 18:46, pid 9784)
+
+```
+base      L1=0    -> obj 00000000 00000030 00020001 00040003 + 32B 93ce342c...f61df125
+A8        L1=8 'A'-> identical 32 bytes
+B8        L1=8 'B'-> identical
+buf2A8    L2=8 'A'-> identical
+skip      0x11223344 -> identical
+C100  L1=0x100 -> object shifted: zeros then 0x30 at ~sl+48
+D2f0  L1=0x2f0 -> zeros in the 12-word window
+E2f4  L1=0x2f4 -> zeros in the 12-word window
+```
+
+- The 32-byte value is independent of buf1/buf2/skip and identical
+  across sessions and reboots (same value in pid 9946 and pid 9784) ->
+  it is a fixed TA/device value (likely GetDeviceId or a key/hash
+  identifier), not a MAC of the input.
+- For large L1 the output object is placed later than rb+sl+4 (the
+  0x30 length word appears near sl+48 in the C100 case), i.e. the
+  output position depends on the declared/actual input length. A wider
+  dump (24-32 words) at several offsets is needed to locate it.
+- No crash; oracle alive after every case.
+
+Next: dump a wide window (rb+sl-0x20 .. rb+sl+0x100) for C100/D2f0 to
+locate the object and read its tag/payload; also try cmd5/6/7 with
+T=1 (the same parser may route to other IFAA operations).
