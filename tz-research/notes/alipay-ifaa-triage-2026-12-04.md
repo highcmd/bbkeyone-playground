@@ -383,3 +383,38 @@ capacity-error path (r10 built as `movw #4/#5; movt #0x7A00` at
 TA-internal status/marker words (low byte 3/4/5), written either at
 rb+sl (dispatcher) or at rb+sl+4 (parser output object). The
 --ifaa-resp dump will show which tag/payload each TYPE produces.
+
+## BREAKTHROUGH: response objects dumped (2026-12-04 18:33, pid 9946)
+
+With rb=0x400 and the output object read at rb+sl+4:
+
+```
+T=0  obj = 7a000004
+T=1  obj = 00000000 00000030 00020001 00040003
+           93ce342c 833bf21d 5af4038c 647f2abf
+           a3cca237 7e1306d3 ff099ed5 f61df125
+T=2  obj = 7a000003
+T=3  obj = 7a000004
+T=4  obj = 7a000003
+T=5  obj = 7a000004
+T=6  obj = 7a000004
+T=7  obj = 7a000004
+T=8  obj = 7a000003
+```
+
+- T=1 is the only type producing a data object: a 0x30-byte structure
+  with header words 0x00000000, 0x00000030 (length), 0x00020001,
+  0x00040003 and **32 bytes of data**. The 32 bytes are identical for
+  sl=0x40 and sl=0x100 in this session -> deterministic, not a fresh
+  nonce (could be a hash/key id derived from the (empty) inputs and
+  TA state).
+- The 0x00020001/0x00040003 words look like serializer type/length
+  tags for the inner runtime serializer.
+- The object placement (rb+sl+4) and the 0x7A status tags match the
+  static epilogue analysis.
+
+Next: send T=1 with non-empty buf1 (L1=8, bytes 'A') and nonzero
+skip/L2 to see whether the 32-byte value depends on the inputs (a
+MAC/hash oracle), and whether malformed lengths near the bounds change
+the response. This is the first reachable IFAA data path with an
+input-dependent output.
