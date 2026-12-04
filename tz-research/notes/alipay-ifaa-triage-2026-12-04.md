@@ -661,3 +661,11 @@ the crash and look for an ASSERT/message-too-long line vs a
 translation/abort fault. Plan: extend the crash probe to dump the tail
 of that log (root) immediately after the crashing send, before the TA
 is reaped.
+
+TEE log path confirmed: drivers/firmware/qcom/tz_log.c registers the
+debugfs stat name "qsee_log" (tzdbg.log file provider); the canonical
+path is /sys/kernel/debug/tzdbg/qsee_log. The probe reads it immediately
+after the crashing send and logs size + a printable tail; a
+translation/abort entry vs an ASSERT/message-too-long line will tell
+whether the 0x800 crossing is a defensive guard or a memory-safety
+fault.
