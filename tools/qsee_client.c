@@ -4257,33 +4257,36 @@ out:
  * Gated by --ifaa. */
 static void ifaa_probe(FILE *o)
 {
-    char ln[256];
+    char ln[512];
     static uint8_t sb[0x1000], rb[0x1000];
-    static const uint32_t cases[][2] = { { 3, 0 }, { 9, 0 }, { 5, 0 } };
     struct QSEECom_handle *h = NULL;
     int sr = QSEECom_start_app(&h, "/firmware/image", "alipay", 0x1000);
     snprintf(ln, sizeof(ln), "== ifaa start rc=%d h=%p errno=%d\n", sr, (void *)h, errno);
     fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
     if (sr != 0 || !h) return;
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        memset(sb, 0, sizeof(sb));
-        memset(rb, 0, sizeof(rb));
-        put32(sb, 0, cases[i][0]);
-        put32(sb, 4, cases[i][1]);
-        errno = 0; send_alarmed = 0; alarm(8);
-        int rc = QSEECom_send_cmd(h, sb, 0x20, rb, sizeof(rb));
-        alarm(0);
-        snprintf(ln, sizeof(ln),
-                 "== ifaa cmd=%u sub=%u rc=%d errno=%d alarm=%d "
-                 "w0=%08x w1=%08x w2=%08x w3=%08x w4=%08x w5=%08x w6=%08x w7=%08x\n",
-                 cases[i][0], cases[i][1], rc, errno, send_alarmed,
-                 *(uint32_t *)(rb + 0), *(uint32_t *)(rb + 4),
-                 *(uint32_t *)(rb + 8), *(uint32_t *)(rb + 12),
-                 *(uint32_t *)(rb + 16), *(uint32_t *)(rb + 20),
-                 *(uint32_t *)(rb + 24), *(uint32_t *)(rb + 28));
-        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
-        if (rc < 0 || send_alarmed) break;
+    for (uint32_t cmd = 3; cmd <= 9; cmd++) {
+        uint32_t submax = (cmd == 3 || cmd == 5) ? 7 : 0;
+        for (uint32_t sub = 0; sub <= submax; sub++) {
+            memset(sb, 0, sizeof(sb));
+            memset(rb, 0, sizeof(rb));
+            put32(sb, 0, cmd);
+            put32(sb, 4, sub);
+            errno = 0; send_alarmed = 0; alarm(8);
+            int rc = QSEECom_send_cmd(h, sb, 0x40, rb, sizeof(rb));
+            alarm(0);
+            int n = 0;
+            n += snprintf(ln + n, sizeof(ln) - n,
+                          "== ifaa cmd=%u sub=%u rc=%d errno=%d alarm=%d rb=",
+                          cmd, sub, rc, errno, send_alarmed);
+            for (int w = 0; w < 24 && n < (int)sizeof(ln) - 12; w++)
+                n += snprintf(ln + n, sizeof(ln) - n, "%08x",
+                              *(uint32_t *)(rb + 4 * w));
+            n += snprintf(ln + n, sizeof(ln) - n, "\n");
+            fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+            if (rc < 0 || send_alarmed) goto out;
+        }
     }
+out:
     QSEECom_shutdown_app(&h);
 }
 
