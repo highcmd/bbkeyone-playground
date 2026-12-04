@@ -41,3 +41,20 @@ QSEE logging scheme (format/ID table). Next: follow the VA-0 startup
 call graph (0xc88, 0x10600) to the app init/handler registration, or
 locate the `Illegal cmd/rsp buffer sizes` comparison to find the
 dispatcher's command-count bound.
+
+## Init function and logging/config struct (0xc88, Thumb)
+
+The VA-0 ARM stub calls `blx 0xc88`, a Thumb init function:
+
+- loads a global struct base (literal @0xd18 + pc) into r4;
+- fills r4+0x10,0x14,... with pointers taken from globals
+  (`ldr rX,[pc,#imm]; add rX,pc; ldr rY,[rX]; str rY,[r4,#off]`) and
+  with results of three calls (`bl` 0x...1832/1812/2082);
+- returns `r4+8`.
+
+This is the same table-driven logging/config mechanism seen in
+securemm: the strings are reached through this struct/registry, not
+by direct ADR/literal references. Next: resolve the literals at
+0xd18+ (0x0001263a, 0x0000c41e, ...) and the globals they point to;
+that should reveal the app registry entries (and likely the command
+dispatch table) for structure-aware probes.
