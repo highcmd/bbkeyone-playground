@@ -372,3 +372,14 @@ Conclusions:
   logging did not dump (only rb+0/4/8). Next probe: dump
   rb+cmd_len+4..+0x40 for T=1..8 and both lengths to read the 0x7A
   status/tag and payload.
+
+## Status tag observations
+
+The parser epilogue appends `r10` as the first word of the output
+object: 0x7A000004 on the normal path and 0x7A000005 on the
+capacity-error path (r10 built as `movw #4/#5; movt #0x7A00` at
+0x757c/0x75b6). The dispatcher's own control marker was
+0x7A000003 (rb+sl with total=8). So the 0x7A0000XX tags are
+TA-internal status/marker words (low byte 3/4/5), written either at
+rb+sl (dispatcher) or at rb+sl+4 (parser output object). The
+--ifaa-resp dump will show which tag/payload each TYPE produces.
