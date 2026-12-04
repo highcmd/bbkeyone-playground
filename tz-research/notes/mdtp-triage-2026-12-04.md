@@ -1,0 +1,43 @@
+# mdtp TA triage (2026-12-04)
+
+Loadable from a root client (start_app rc=0). **AArch64 TA**
+(ELF Machine EM_AARCH64, Class 64-bit) - important: the TEE on this
+device runs 64-bit TAs, unlike the 32-bit fpctzapp/goodixfp family.
+
+Image:
+- code PT_LOAD: file 0x3000, VA 0, size 0x14C9A1 (b02, 1362273 B);
+- data: file 0x14F970, VA 0x14D000, size 277776 (memsz ~0x125000);
+- RW/R: VA 0x271000/0x272000/0x273000.
+
+Content: ASN.1/X.509 library (certificate verify, CRL, RSA/DSA,
+bmpstring, ASN1_CHECK_TLEN, "asn1 parse error", "certificate verify
+error") plus content-protection logic. Rich parser surface.
+
+## Framework addressing (same family as securemm/isdbtmm)
+
+- Entry stub at VA 0: `cmp x0,#2; cmp x1,#1; ... bl 0x130000; bl 0x690`
+  (QSEE TA start pattern).
+- A string pool starts at **0x130CF8** containing "[stub]", the log
+  formats `"%s: Cmd failed: cmd id %d"` (0x130D25), the function name
+  `mdtp_cmd_handler` (0x130D3F), `"%s: Cmd failed: cmd id %d != %d"`,
+  `"%s: Cmd failed: req len %d buff len %d, rsp len %d buff len %d"`,
+  `"%s: Cmd %d OK"`, `"%s: Cmd %d is not allowed in state 0x%x"`,
+  `"%s: Cmd failed"`, `tz_app_cmd_handler` (0x130DFC).
+- A per-function getter at 0x84 returns the pool base (0x130CF8) with
+  `adrp x0,#0x130000; add x0,x0,#0xcf8`. 577 direct BL call sites use
+  it; strings are referenced as pool base + offset (mdtp_cmd_handler =
+  +0x47).
+- No direct ADRP+ADD to the dispatcher strings; a first scan for
+  `add x?, x?, #0x47/#0x2d/#0xb9/#0xc9` within 20 instructions of a
+  getter call found none - the log macro likely calls the getter once
+  per function and reuses the base later (or through a thunk).
+
+## Next
+
+1. Anchor `mdtp_cmd_handler`: find the getter that returns the pool
+   base used by that function (scan for BL to 0x84 preceded/followed by
+   the command-count comparison), or find the command-count check by
+   the "Cmd %d is not allowed in state" log.
+2. When anchored, map commands and fuzz the ASN.1/certificate parsers
+   (structure-aware; the TA is unused on a European unit, but avoid
+   state-changing commands until mapped).
