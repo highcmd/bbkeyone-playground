@@ -58,3 +58,26 @@ by direct ADR/literal references. Next: resolve the literals at
 0xd18+ (0x0001263a, 0x0000c41e, ...) and the globals they point to;
 that should reveal the app registry entries (and likely the command
 dispatch table) for structure-aware probes.
+
+## Init literals resolved (0xc88 builder)
+
+Computed targets (Thumb add-pc idiom):
+- struct base `r4 = 0x132CE` (data segment);
+- `[r4+16] = 0xd3b` - a Thumb function pointer (0xd3a|1);
+- `[r4+24] = *(u32*)0x3D0BA`, `[r4+48] = *(u32*)0x3D092`,
+  `[r4+56] = *(u32*)0x3D01E`, `[r4+64] = *(u32*)0x3D02C`,
+  `[r4+72] = *(u32*)0x3D024`, `[r4+104] = *(u32*)0x3D018`
+  (globals in the RW segment at VA 0x3D000);
+- `[r4+88] = 0x130B0` (data pointer, BSS zeros at rest);
+- `[r4+96] = 36`, `[r4+112] = 4`; three fields from call results.
+
+RW segment 0x3D000 holds table-like u32 values: 0x3E000, 0x160F4,
+0x19AE0, 0x19BE0, 0x130AC, ... and packed globals such as
+0x01002511, 0x50F40001, 0x07D00001. Masking the high byte of
+0x01002511 gives 0x12510|1 (a Thumb pointer inside the code); these
+look like tag|offset relocation/metadata entries, i.e. the QSEE TA
+runtime metadata rather than a command table.
+
+Next: decode the packed-pointer/tag scheme (likely loader metadata) or
+pivot to mdtp/keymaster; the isdbtmm dispatcher strings are reached
+through this runtime registry, not through static string pointers.
