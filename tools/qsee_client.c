@@ -78,6 +78,7 @@ static int g_fpc_seedimg;
 static int g_fpc_oversize;
 static int g_fpc_fsdb;
 static int g_ta_enum;
+static int g_ifaa;
 static int g_net_fd = -1;
 static const char *g_seq;
 static const char *g_go_path = "/data/local/tmp/root_go";
@@ -4251,6 +4252,41 @@ out:
     close(ion);
 }
 
+/* Alipay/IFAA first contact: plain send_cmd with {u32 cmd, u32 sub}.
+ * Only the safe branches identified statically (3/0, 9, 5/0) are sent.
+ * Gated by --ifaa. */
+static void ifaa_probe(FILE *o)
+{
+    char ln[256];
+    static uint8_t sb[0x1000], rb[0x1000];
+    static const uint32_t cases[][2] = { { 3, 0 }, { 9, 0 }, { 5, 0 } };
+    struct QSEECom_handle *h = NULL;
+    int sr = QSEECom_start_app(&h, "/firmware/image", "alipay", 0x1000);
+    snprintf(ln, sizeof(ln), "== ifaa start rc=%d h=%p errno=%d\n", sr, (void *)h, errno);
+    fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+    if (sr != 0 || !h) return;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        memset(sb, 0, sizeof(sb));
+        memset(rb, 0, sizeof(rb));
+        put32(sb, 0, cases[i][0]);
+        put32(sb, 4, cases[i][1]);
+        errno = 0; send_alarmed = 0; alarm(8);
+        int rc = QSEECom_send_cmd(h, sb, 0x20, rb, sizeof(rb));
+        alarm(0);
+        snprintf(ln, sizeof(ln),
+                 "== ifaa cmd=%u sub=%u rc=%d errno=%d alarm=%d "
+                 "w0=%08x w1=%08x w2=%08x w3=%08x w4=%08x w5=%08x w6=%08x w7=%08x\n",
+                 cases[i][0], cases[i][1], rc, errno, send_alarmed,
+                 *(uint32_t *)(rb + 0), *(uint32_t *)(rb + 4),
+                 *(uint32_t *)(rb + 8), *(uint32_t *)(rb + 12),
+                 *(uint32_t *)(rb + 16), *(uint32_t *)(rb + 20),
+                 *(uint32_t *)(rb + 24), *(uint32_t *)(rb + 28));
+        fprintf(o, "%s", ln); net_line(ln); fflush(o); fsync(2);
+        if (rc < 0 || send_alarmed) break;
+    }
+    QSEECom_shutdown_app(&h);
+}
+
 /* TA reachability inventory: start_app/shutdown only, no commands.
  * Gated by --ta-enum. */
 static void ta_enum_probe(FILE *o)
@@ -4866,6 +4902,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--fpc-oversize")) g_fpc_oversize = 1;
         else if (!strcmp(argv[i], "--fpc-fsdb")) g_fpc_fsdb = 1;
         else if (!strcmp(argv[i], "--ta-enum")) g_ta_enum = 1;
+        else if (!strcmp(argv[i], "--ifaa")) g_ifaa = 1;
         else if (!strcmp(argv[i], "--tries") && i + 1 < argc) g_tries = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hog-mb") && i + 1 < argc) hog_mb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--seq") && i + 1 < argc) g_seq = argv[++i];
@@ -4967,6 +5004,20 @@ int main(int argc, char **argv) {
         fprintf(fo, "== fpc-realgrab%s uid=%d pid=%d\n",
                 g_fpc_realgrab_loop ? "-loop" : "", getuid(), getpid());
         fpc_realgrab_probe(fo);
+        fclose(fo);
+        sync();
+        return 0;
+    }
+
+    /* Alipay/IFAA first contact (safe branches only). */
+    if (g_ifaa) {
+        char fp[64];
+        snprintf(fp, sizeof(fp), "/data/local/tmp/fpc_inj_%d.txt", getpid());
+        FILE *fo = fopen(fp, "w");
+        if (!fo) return 1;
+        setvbuf(fo, NULL, _IONBF, 0);
+        fprintf(fo, "== ifaa uid=%d pid=%d\n", getuid(), getpid());
+        ifaa_probe(fo);
         fclose(fo);
         sync();
         return 0;
