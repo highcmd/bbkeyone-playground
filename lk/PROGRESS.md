@@ -768,3 +768,10 @@ artifacts (RTAS response / EDL Firehose) that are not available.
   +0x60/+0xa0 strings empty, +0xe0=1. This confirms +0xe0=PRODUCT/bootmode
   in the shipped record; a write primitive that sets +0xe0=0 and calls
   write_device_info would commit FACTORY_MODE to RPMB record 2012.
+- 2026-12-04 (erase audit): cmd_erase 0x8f62ef08 dispatches by storage
+  type to 0x8f62eae8 (emmc/check path) and 0x8f62eba4 (command-path).
+  The latter calls authboot_check_partition_permission(0x8f63a6a0) with
+  the host name (non-phy allowed), handles debug_token:* tokens
+  (ddt.tkn/force_fastboot.tkn/all_debug_tokens) and does a 0x4000-byte
+  read-modify-write of the tail sector with correct 64-bit subs/sbc
+  arithmetic. No new arithmetic/state bug found in this pass.
