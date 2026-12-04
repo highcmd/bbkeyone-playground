@@ -1,0 +1,53 @@
+# Keymaster TA (partition build) - command map (2026-12-04)
+
+Source: `tz-research/artifacts/device/tzresearch/keymaster.img` (ELF32
+ARM, 512 KiB partition image). Segments: code PT_LOAD file 0x3000, VA 0,
+size 0x2D079; data VA 0x2E000; RW VA 0x6B000/0x6C000.
+Code is Thumb-2 (ARM only in a few stubs).
+
+NOTE: this is the TA the Android keymaster HAL talks to (the one that
+returns -15 for 0x203 from HLOS). The earlier P2 analysis referred to
+an aboot-embedded build (gate 0x15edc, handler 0x13128); addresses here
+differ.
+
+## Dispatcher
+
+- At 0xa96: `cmp r0,#0x200`; low commands go to the legacy ranges
+  (1..4 and 0x10001..0x10005 -> 0x19628).
+- 0x101..0x113: `sub r1,r0,#0x101; cmp r1,#18; tbh [pc,r1,lsl#1]`
+  at 0xaa4, halfword table at 0xaa8.
+- 0x200..0x207: `sub r12,r0,#0x200; cmp r12,#7; tbb [pc,r12]`
+  at 0xb52, byte table at 0xb56.
+- Stubs tail-call the real handlers with (req, cmd_len, rsp, rsp_len).
+
+## Handler map (stub -> tail-call target)
+
+```
+0x101 -> 0x2b3c   0x102 -> 0x2c5c   0x103 -> 0x2db0   0x104 -> 0x2f04
+0x105 -> 0x3058   0x106 -> 0x3190   0x107 -> 0x11d34  0x108 -> 0x1810
+0x109 -> 0x2118   0x10a -> 0xae8(log) 0x10b -> 0x12edc 0x10c -> 0x138f8
+0x10d -> 0x5a78   0x10e -> 0x5d30   0x10f -> 0x4b9c   0x110 -> 0xae8(log)
+0x111 -> 0x3fd8   0x112 -> 0x34c8   0x113 -> 0x32c8
+0x200 -> 0xb5e    0x201 -> 0xbb6    0x202 -> 0xbc6    0x203 -> 0xbe2
+0x204 -> 0xc00    0x205 -> 0xc10    0x206 -> 0xc2e    0x207 -> 0xc4c
+```
+
+## 0x203 (device-info/RPMB write), partition build
+
+- Stub 0xbe2: calls gate **0x77c**; if it returns 0, tail-calls the
+  handler **0x12838**.
+- Handler 0x12838: requires cmd_len >= 12 and rsp_len >= 12
+  (`it hs/cmphs`), reads u32@req+4 and u32@req+8, builds r9 from
+  req+8..11, rejects when `r9 >> 12 != 0`, then proceeds (shared
+  buffer register + write path).
+- Gate 0x77c: reads a global byte at [r10], calls helper functions
+  (0x7b2 -> 0x16444 etc.) and inspects [r6]. It is NOT the simple
+  `movw 0x258/0x7000` canary seen elsewhere; needs a dedicated audit.
+
+## Next
+
+1. Audit gate 0x77c: does it perform the TZ sw-fuse syscall check
+   (0xFFFFFFF7) or something weaker? Trace the helper calls.
+2. Audit the 0x203 handler's buffer registration and RPMB write.
+3. Then the un-audited command handlers: 0x101/0x102/0x103/0x104/
+   0x105/0x106/0x107/0x10b/0x111/0x112/0x113.
