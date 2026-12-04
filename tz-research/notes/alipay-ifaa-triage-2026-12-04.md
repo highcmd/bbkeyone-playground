@@ -652,3 +652,12 @@ Next: repeat with rsp_len=0x40 via /data/local/tmp/ifaa_rl (capacity
 path) and test TYPE=2 to compare; then test lengths just above 0x7c4
 (0x7c5/0x7c6) and whether the TA guard is a page/结构 fault vs a
 controlled overflow.
+
+Guard vs fault question: the 0x800 boundary may be a deliberate
+serializer MAX_MSG_SIZE assert (TA killed by design) rather than a
+hardware fault into adjacent memory. Distinguishing evidence: the TEE
+log. In a root window, read `/sys/kernel/debug/tzdbg/qsee_log` after
+the crash and look for an ASSERT/message-too-long line vs a
+translation/abort fault. Plan: extend the crash probe to dump the tail
+of that log (root) immediately after the crashing send, before the TA
+is reaped.
