@@ -197,3 +197,22 @@ Addendum: in the 0xbf6 cmd3/5/6/7 path the parser is called as
 `0x722c(payload=req+8, len=total_len-8, ctx_ptr, &out_status)`; the
 returned out_status is written little-endian into the response.
 payload+0 is not validated by this path (the type handler may use it).
+
+## TYPE dispatch targets (tbh @0x7312, table @0x7316)
+
+```
+T=1 -> 0x7326      T=2 -> 0x740c      T=3/5/6/7 -> 0x755c (default)
+T=4 -> 0x7636      T=8 -> 0x7698
+```
+
+Handlers parse the two length-prefixed buffers further via helpers
+around 0x95xx (the same u32 reader plus allocation/copy routines) and
+log through the string table. They expect additional structured data
+inside buf1/buf2 (the probe sends L1=L2=0, so they hit their early
+length checks). Example: T2 at 0x740c reads another u32 length at the
+current pointer (`bl 0x...8420`), checks `r9 >= len+4`, stores the
+buffer pointer at [sp+40]/[sp+44] and calls 0x...8872 to parse it.
+
+Next: once the running probe confirms T1..T8 statuses, extend the
+payload with a small non-empty buf1 (e.g., an 8-byte all-zero buffer)
+to reach the inner length checks, then fuzz the inner parsers.
