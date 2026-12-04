@@ -110,3 +110,34 @@ Request layout:
 The corrected `--ifaa` probe sends cmd 3..9 with total_len 8 and 12
 (4-byte zero payload) and dumps rb[0..0x5f]; status is at rb+req_len
 (0x40 with req_len=0x40). cmd8 remains the known-good oracle.
+
+## Corrected sweep (2026-12-04 02:49, pid 9829)
+
+`{u32 cmd, u32 total_len, payload}` with total_len 8 and 12:
+
+| cmd | len=8 | len=12 |
+|---|---|---|
+| 3 | `@4=0x0ffc`, `@0x40=0x7a000003` | `@4=8`, `@0x40/0x44=0x7a000004` |
+| 4 | @0x40=ffffffff | same |
+| 5 | `@4=0x3c`, then `@0x44="WMCL"`, `@0x48=0x58`, `@0x50..` 16 random bytes (fresh per call) | same |
+| 6 | @0x40=fffffffe | same |
+| 7 | @0x40=ffffffff | same |
+| 8 | `@4=0x0c`, `@8=0x58`, `@0x10=nonce` (oracle) | same |
+| 9 | all zero (status 0) | same |
+
+Interpretation:
+- cmd5 returns a challenge/nonce-like structure: magic `WMCL`, version
+  0x58, 16 fresh random bytes (two calls differ). Likely the
+  "get challenge/auth data" query.
+- cmd8 is the version/info oracle (12-byte response, version 0x58,
+  fresh 32-bit nonce).
+- cmd3 returns a size/capability word (0x0ffc = 4092) and a marker
+  `0x7a000003/4`; the marker changes with the declared length.
+- cmd6/cmd7 still return -2/-1 even with total_len 8/12: they require a
+  valid TLV payload (the schema-driven deserializer at 0x7bc, schema
+  maker 0x4448, tags 0..3; schema tables in .data).
+- cmd9 is a silent status query.
+
+Next: decode the three schema descriptors used by 0x7bc/0x4448 (the
+stack descriptor at 0xd64 references schema pointers and tags) to
+synthesize a minimal valid TLV for cmd6/cmd7, then fuzz the parsers.
