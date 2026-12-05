@@ -3,6 +3,40 @@
 Device: user's own BlackBerry KEYone BBB100-2 (ABT975, Android 8.1, MSM8953).
 Goal: LineageOS/persistent root; bootloader unlock is the gate.
 
+## Update 2026-12-05 (evening): boot-LUN HWI edit is the live campaign
+
+Target: the HWI text in the eMMC boot LUN (`hwi` container partition,
+boot1 sector 8151, and/or `bbss` 34..206). Set `bbss_insecure=true` and
+recompute the checksum; `bsis_type=bsis_disabled` is NOT a lever (the LK
+only tests `bbss_insecure=="true"`, `bbry_target_hwi_init` 0x8f657080 ->
+0x8f798fb4).
+
+- **Checksum convention confirmed** from the LK parser 0x8f63d068: FNV-1a,
+  seed 0x811c9dc5, `h = h*0x01000193 ^ byte` over the key bytes then the
+  value bytes, no separator/EOL, `chksum` line skipped; text <= 0x1000 B,
+  NUL-terminated. That is `hwi_tool.py`'s `kv` variant.
+- **Correction:** the old "hwi@8151 is empty" read predates the CMD6 fix
+  and actually read the USER LUN. The real text has not been read yet;
+  `mmc_seq` (dual range 34..209 + 8151) is installed as
+  `/data/local/tmp/mmc_one`.
+- **Window constraints:** a capable-only GhostLock window is useless
+  (Enforcing blocks block devices and `setenforce`; PathTrust blocks exec
+  from /data once the capable hook is empty - the MMC helper MUST be
+  started before stage 2). A stage-1-first cycle usually loses the phone
+  to a reboot ~40 s later. The rootd script now starts the helper on every
+  boot it touches and retries stage 2 in-window.
+- **Current attempt:** switched to the KGSL scanner (`tools/kgsl_auto.sh`)
+  which yields root+permissive+PathTrust-off in one run; after ROOT the
+  helper can be exec'd from /data even post-window. Bands: phase 1
+  0x48800000.., phase 2 0x40000000.., etc.
+- **EDL:** blog ring evidence (dumped with `dd` from a root window) shows a
+  D+ short present before power-on suppresses the BC1.2 SDP latch and no
+  dload path is taken; the short must start AFTER `usb:: sdp` (+1.9 ms)
+  and cover the `usb:force_eDL` decision (+65 ms). The Pico's GP2 tap is
+  electrically dead on the old wire; re-tap to the owner's manual-short
+  node. Manual: power on with no short, short ~1.0-1.4 s later, hold
+  ~150 ms, release, re-cycle VBUS.
+
 ## Running now (no LLM needed)
 
 `bash tools/run_night.sh` is running (check: `pgrep -af run_night`). It reboots
