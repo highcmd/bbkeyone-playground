@@ -1102,3 +1102,31 @@ Fix: index field = 179<<16. The one-shot reader was rebuilt with the
 correct switch argument; the next window reads container sector 0, which
 should expose the inner GPT ("EFI PART" at offset 0x200) and the
 partition table (phyboot*/BBSS/bootselect/HWI) for the real HWI location.
+
+## Inner GPT parsed — the real HWI is the "hwi" partition at LBA 8151 (2026-12-05)
+
+With the corrected CMD6 and single-command (`MMC_IOC_CMD`) reads, sector 0
+now returns the container GPT (sha a2f21424..., "EFI PART" at 0x200):
+
+```
+partition  LBA range        sectors
+hwi        8151..8158       8          <- the HWI text (4 KiB)
+padr1      8150..8150       1
+bbss        34..206         173        <- BBSS data
+sblr       207..902         696        <- backup SBL
+devcfgr    903..979         77
+tzr        980..3962        2983
+rpmr       3963..4303       341
+abootr     4304..8059       3756       <- backup aboot
+```
+
+So the physical HWI@8151 **is** the HWI partition; the previous
+"empty/zeros" content was the RPMB area returned because the malformed
+CMD6 switch never happened. The single-command sequence
+(CMD8 -> CMD6 boot1 -> CMD18 -> CMD6 user, no RPMB status polls) reads
+the boot LUN reliably; target sector is taken from
+/data/local/tmp/target_sector and one 4 KB chunk is read per window.
+
+Next: read sector 8151 (the actual HWI text), validate with hwi_tool,
+patch bbss_insecure=true, and write it back with the same single-command
+sequence (CMD25).
