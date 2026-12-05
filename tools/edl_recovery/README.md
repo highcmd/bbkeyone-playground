@@ -111,3 +111,28 @@ python3 tools/hwi_tool.py check hwi_new.bin
 
 Note: `bbss_wp_type=permanent` only stops LK's own bootchain update; it is
 not consulted by EDL. The real gate is the eMMC WP bit, tested by step 3.
+
+## Step 0 (recommended): identify the real HWI location first
+
+The physical HWI is documented at LUN 1 sector 8151, but the boot-LUN GPT
+also contains inner partitions named `phyboot0`, `phyboot0hwi`,
+`phyboothwi`, `phyboot1`, `phyboot1hwi` (visible in the LK string table).
+Before writing anything, read the whole boot LUNs and locate the HWI text:
+
+```
+qdl --debug --storage emmc --include tools/edl_recovery \
+    autoloader_abt975/target/product/bbry_qc8953/qcbc/fh/prog_emmc_firehose_8953_ddr.mbn \
+    tools/edl_recovery/read_boot1_full.xml
+
+qdl --debug --storage emmc --include tools/edl_recovery \
+    autoloader_abt975/target/product/bbry_qc8953/qcbc/fh/prog_emmc_firehose_8953_ddr.mbn \
+    tools/edl_recovery/read_boot2_full.xml   # may fail if LUN2 is absent
+
+python3 tools/bootlun_find_hwi.py boot1_full.bin boot1_parts
+```
+
+`bootlun_find_hwi.py` lists every GPT it finds, the inner partitions, and
+the absolute offset/sector of `bbss_insecure`/`bsis_type`/`chksum` text —
+either in the physical region (sector 8151) or inside a container
+partition. Use that exact sector for the write step and keep the write to
+the 8-sector HWI block; do not touch `phyboot*` bootchain image partitions.

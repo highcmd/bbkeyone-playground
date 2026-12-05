@@ -1,0 +1,6 @@
+<?xml version="1.0" ?>
+<data>
+  <!-- Read the whole eMMC boot LUN 1 (4 MiB) for offline GPT/HWI analysis.
+       Read-only. -->
+  <read SECTOR_SIZE_IN_BYTES="512" physical_partition_number="1" start_sector="0" num_partition_sectors="8192" filename="boot1_full.bin"/>
+</data>
