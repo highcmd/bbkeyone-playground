@@ -862,3 +862,33 @@ Consequences:
 - The strings "Loading PRIMARY SBL"/"Backup boot key combo active" are in
   the AAK171 stage inside boot LUN 1, not in the ABT975 `sbl1_signed.mbn`
   (which explains their absence from the firmware files).
+
+## `/bootselect`: an inner-container boot-selector read by the LK (2026-12-05)
+
+The ABT975 LK reads a partition named **bootselect** in the normal boot path
+(strings at 0x8f6d97f0..0x8f6d98a0: "bootselect", "Unable to locate
+/bootselect partition", "partition /bootselect doesn't exist", "mmc read
+failure /bootselect %d", "Signature: 0x%08x or version: 0x%08x mismatched
+of /bootselect").
+
+- Function 0x8f62c540: partition lookup by name (0x8f6075d0, merged LK
+  partition table at 0x8f791054/0x8f797954), size via 0x8f607894, mmc read
+  into an aligned buffer (0x8f61094c).
+- Header: [0] magic **0x6c655342 ("BSel" as LE bytes)**, [4] version
+  **0x00010001**; mismatch logs the signature/version error.
+- Flags: [0xc] is a signed word; if negative and bit 0x40000000 is clear,
+  the LK sets global **0x8f7cb528 = 1** and frees the buffer. That global
+  gates an early aboot-init block (0x8f600860: with the MFI flag == 0 and
+  the global == 0 the code skips an early step). Fields [0x10]/[0x14] are
+  also parsed (the [+0x14]==1 path was seen at 0x8f62ce54).
+- bootselect is not in either factory user-area GPT (56 entries in the
+  ABT975 and AAO gpt_main0.bin; no bootselect). It must be one of the
+  inner-GPT partitions of the boot-LUN container (same table as
+  phyboot0/phyboot0hwi/phyboothwi/phyboot1/phyboot1hwi/BBSS/debug_token),
+  hence read/writable only via the boot LUN.
+
+EDL checklist addition: after the full LUN1 read, dump and decode the
+bootselect partition (magic BSel/version 0x00010001 and flag words). If a
+flag selects a service/factory/download mode, it may be an alternative to
+(or complement of) the `bbss_insecure=true` HWI patch. Do not touch it in
+the first session unless the HWI path fails.

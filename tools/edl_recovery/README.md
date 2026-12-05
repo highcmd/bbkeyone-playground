@@ -169,3 +169,10 @@ końce linii i format `chksum`; jeśli żaden wariant nie pasuje, odmawia
 zapisu (chyba że podano `--force`, czego nie robić bez analizy). Wstawianie
 nowych kluczy nie jest wspierane — jeśli `bbss_insecure` nie istnieje w
 pliku, najpierw przeanalizować dump (m.in. „Data after chksum" w LK).
+
+**Also in the inner GPT: `bootselect`.** The LK's normal boot reads a
+`bootselect` partition (magic "BSel", version 0x00010001, flag word at
++0xc) that gates early aboot-init behaviour. It is not in the user-area
+GPT, so it lives in the boot-LUN container. `bootlun_find_hwi.py` will
+list it; dump/decode it during the read phase and treat it as a fallback
+lever only if the HWI insecure patch does not boot TWRP.
