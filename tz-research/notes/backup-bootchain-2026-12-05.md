@@ -787,3 +787,33 @@ a recomputed FNV chksum therefore flips both stages consistently; the
 BBSS GPT partition is for counters/anti-rollback/update bookkeeping, not
 the source of `bbss_insecure`. The only remaining check at EDL time is to
 confirm the read HWI text literally contains `bbss_insecure=false`.
+
+### Refinement of the XBL FNV finding (2026-12-05)
+
+The XBL FNV-1a hasher (0x8033dc4, Thumb) is used by a generic BSI
+key/value hash-table API, not only by a text checksum:
+
+- hasher inputs a string pointer via a context ([ctx] = text, output
+  [ctx+4] = length, [ctx+8] = hash); it stops at NUL or 0x80 bytes and
+  treats a line starting with '/' (0x2f) specially (Thumb
+  0x8033dd4/0x8033e2e).
+- table insert/find: 0x8032f60 with a bucket table at ctx+0x47c
+  (bucket index from the hash at [entry+8]).
+- "BSI tag" wrapper 0x8049880 validates a context magic **0xc001100c**
+  before adding tags; it is called from 8 sites, including 0x8020b96
+  (next to the insecure check) and the parser cluster 0x8049xxx.
+- That the XBL actually parses the HWI *text* is supported by the BBSS
+  boot log line "bsis_type = bsis_lite" (SBL stage); the HWI text is the
+  only known source of `bsis_type`. The exact line-splitting and whether
+  the XBL enforces the `chksum` line were not fully decoded (the strings
+  "HWI"/"hwi"/"chksum" and the 8151-sector constants are not present as
+  ASCII/UTF-16/immediates in the XBL; the layout is likely descriptor- or
+  index-based).
+
+Consequence for the patch convention: use the LK's verified FNV-1a over
+key+value (seed 0x811c9dc5, prime 0x01000193) — it is the only checksum
+whose semantics we fully decoded, and the factory file must satisfy the
+LK parser. **Validate it on the real read:** run
+`python3 tools/hwi_tool.py check hwi_read.bin`; if the factory chksum does
+not match, stop and re-derive the algorithm from the actual file before
+writing anything.

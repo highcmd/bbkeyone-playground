@@ -154,3 +154,9 @@ SMEM_ID_VENDOR1 (item 0x87); the LK's `bbry_target_hwi_init` (0x8f657058)
 then reads it. The BBSS inner-GPT partition is for counters/anti-rollback,
 not the insecure flag. Still verify on the read that the text contains
 `bbss_insecure=false` before patching (format/keys can differ per unit).
+
+**Chksum convention validation (mandatory).** After reading the HWI, run
+`python3 tools/hwi_tool.py check hwi_read.bin`. This validates our FNV-1a
+convention (key+value concatenation, seed 0x811c9dc5, prime 0x01000193)
+against the real factory file. If it reports a mismatch, do NOT patch or
+write: re-derive the exact coverage/algorithm from the dump first.
