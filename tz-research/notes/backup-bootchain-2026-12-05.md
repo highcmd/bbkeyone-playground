@@ -467,3 +467,35 @@ Conclusion: the D+→GND cable must present a non-host charger signature
 start). Plugging into a **dumb USB charger** with D+ grounded (D− not driven
 by a host) should produce it; then the phone should force EDL, and the cable
 can be moved to the PC for Sahara/qdl enumeration.
+
+## EDL cable works: XBL forced dload five times (2026-12-05)
+
+`blog4.img` (root dump) contains **five `usb:force_eDL` log entries**, each
+after `usb:: sdp` inside the XBL `USB D+ check` window, e.g.:
+
+```
+1496567: USB D+ check, Start
+1498454: usb:: sdp
+1561991: usb:force_eDL
+1562000: USB D+ check, End
+1562013: DDR Frequency, 844 MHz
+1562038: Saving logs
+```
+
+The XBL log ends at `Saving logs` and **no LK log follows for those boots**
+(the next log entry belongs to the next power-on's BBSS), which means the
+XBL took the dload path (Sahara) instead of jumping to the LK. So the
+owner's D+→GND cable did trigger EDL; the Sahara simply could not enumerate
+on the host because the D+ short was still engaged when the dload USB stack
+initialised.
+
+Fix: after the XBL forces dload, **open the D+ short and re-cycle VBUS**
+(unplug/replug the PC end) so Sahara initialises USB with a functional D+;
+the host should then see `05c6:9008` and `qdl` can upload the ABT975
+firehose programmer and read physical partition 1 (HWI).
+
+The force_eDL condition is the inconsistency between the PMIC charger type
+(`usb:: sdp`, a host/PC) and the direct D+ line check inside
+`cable_dload_check` (0x8042e7c): a hard-grounded D+ with a host-like PMIC
+type selects the dload path. The tight timing is avoided by the
+open-then-replug sequence rather than manual release timing.
