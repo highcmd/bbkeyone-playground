@@ -1431,3 +1431,13 @@ therefore correct on mmcblk0; the rpmb node was the blocker all along.
 Next: after adb returns, list /data/local/tmp/b*.bin and gpt_check.bin
 (chunks persist across the reboot), then patch bbss_insecure=true with
 hwi_tool and write with the CMD25 variant (same mmcblk0 fd/sequence).
+
+### 2026-12-05 19:35 — mandatory restore-verify before a reader may exit
+
+The successful mmcblk0 run left the card in access=1 because the window
+ended (root-shell children killed / phone state change) before the
+restore ran; the user-FS then hung again until a power cycle. Rule for
+every future reader: after the reads, loop the CMD6 user(0) restore until
+CMD8 shows EXT_CSD[179]&7 == 0, print `RESTORE access=<n>` after each
+attempt, and do not exit on failure (keep the process alive retrying);
+run the reader only from the root shell with the window freshly won.
