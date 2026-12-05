@@ -29,7 +29,7 @@ def main():
     args = sys.argv[1:]
     if args and not args[0].startswith("--"):
         port = args.pop(0)
-    pres = range(1200, 2001, 100)
+    pres = range(1200, 2601, 100)
     holds = range(200, 501, 100)
     for a in args:
         if a.startswith("--pre="):

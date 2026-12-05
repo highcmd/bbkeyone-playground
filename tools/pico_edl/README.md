@@ -45,7 +45,7 @@ USB init.
 
 ```
 pip install pyserial
-python3 tools/pico_edl/host_sweep.py /dev/ttyACM0 --pre=1200:2000:100 --hold=200:500:100
+python3 tools/pico_edl/host_sweep.py /dev/ttyACM0 --pre=1200:2600:100 --hold=200:500:100
 ```
 
 For each attempt power the phone OFF (long POWER press expected), then press
