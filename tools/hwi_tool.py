@@ -4,8 +4,11 @@
 Integrity is an FNV-1a checksum (seed 0x811c9dc5, prime 0x01000193) stored
 in the `chksum` key. The 2017 LK `hwi_parse` hashes the key and value bytes
 of every `key=value` line in file order, skipping the `chksum` line; the
-2019 XBL (Thumb, 0x8033dc4) uses the same FNV-1a hasher in its BSI table
-code. Because the exact byte coverage can differ between parser builds,
+the ABT975 LK parser at 0x8f63d068 hashes the key bytes and then the
+value bytes of each line with no separator and no EOL (verified from the
+ARM loop at 0x8f63d290/0x8f63d2c0: h = h*0x01000193 ^ byte, seed
+0x811c9dc5) - i.e. the `kv` convention below. Because other parser builds
+could differ,
 `check` reports several candidate conventions and which (if any) matches
 the file's stored chksum. `set` auto-detects the matching convention from
 the input file and refuses to write if none matches.

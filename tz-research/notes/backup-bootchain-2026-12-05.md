@@ -1245,3 +1245,42 @@ both XBL and LK would see the flipped flag.
 The FNV-1a pair (seed 0x811c9dc5, prime 0x01000193) in the XBL image is
 the **vtnvfs** hasher (`%s:vtnvfs:%s:%s(%d):filename %s too long`
 strings follow the literal pool at file 0x3295C), not the HWI parser.
+
+## HWI checksum convention confirmed statically (2026-12-05)
+
+The LK HWI text parser is the function at 0x8f63d068 (ARM; text pointer in
+r1, length in r2, `cmp r2,#0x1000`/`bcs` -> "Data after chksum" when the
+text exceeds 4096 B). Its error strings live at 0x8f6e20cc..0x8f6e2324
+("Found chksum", "Failed to parse chksum value '%s'", "chksum in HWI
+(0x%x) does not match calculated value (0x%x)", "Data after chksum",
+"Unexpected char ..."), reached by movw/movt, at e.g. 0x8f63d6a4
+(movw r0,#0x2224; movt r0,#0x8f6e).
+
+Checksum core:
+
+```
+8f63d0ac  movw r3,#0x9dc5 ; movt r3,#0x811c      ; h = 0x811c9dc5
+8f63d0b8  str  r3,[ip]                           ; parser state = {u32 h}
+8f63d290..2bc  ldr r1,[ip] ; mul r1,r0,r1 ; eor r1,r3,r1 ; str r1,[ip]
+               (r0 = 0x01000193 via movw #0x193/movt #0x100, byte from r4)
+8f63d2c0..2f8  same loop over the bytes at r6
+```
+
+i.e. **h = (h * 0x01000193) ^ byte** for every byte of the *key*, then
+every byte of the *value*, with no separator and no EOL, seed
+0x811c9dc5 - exactly the `kv` convention in `tools/hwi_tool.py`. The
+`chksum` line itself is skipped before hashing (the "Found chksum"
+branch). Text is NUL-terminated and must not exceed 0x1000 bytes.
+
+## Capable-only window is not enough for block access (2026-12-05)
+
+Cycle 3 won stage2 (`ghostlock-rootsh2`) on a boot where stage1 had been
+lost to a reboot: uid 0 shell, but SELinux Enforcing and shell SID.
+Result: `setenforce 0` fails (Invalid argument), `dd` of
+/dev/block/bootdevice/by-name/blog is EACCES, and the pre-started
+`mmc_one` never gets past `open()` of the rpmb node (SELinux file access
+is independent of the emptied `capable` hook). PathTrust also blocks
+`exec` of /data binaries for the capable-tainted creds ("nohup: exec
+/data/local/tmp/ghostlock-selinux: Operation not permitted"), so stage 1
+cannot be run afterwards. A usable window needs **stage 1 (permissive) and
+stage 2 (capable) on the same boot**.
