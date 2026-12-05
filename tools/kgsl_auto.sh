@@ -70,12 +70,12 @@ for TRY in $(seq 1 "$MAXTRY"); do
         exit 2
     fi
     say "[*] try $TRY phase=$PHASE scan $START..$END"
-    adb reboot >/dev/null 2>&1 || true
+    timeout 20 adb reboot >/dev/null 2>&1 || true
     if ! device_ready; then
         say "[-] device did not come back after reboot; exiting"
         exit 2
     fi
-    adb push "$BIN" /data/local/tmp/ >/dev/null 2>&1 || { say "[-] push failed"; sleep 3; continue; }
+    timeout 30 adb push "$BIN" /data/local/tmp/ >/dev/null 2>&1 || { say "[-] push failed"; sleep 3; continue; }
 
     # Memory gate: the KGSL forge race only lands in the same low-order-page
     # pressure regime the GhostLock exploit needs (without it every run dies
