@@ -465,3 +465,12 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   RPMB device). The exploit hit-rate degraded after the long run (last
   good windows 13:21/13:41/13:59). A full power-off/power-on of the phone
   should restore the exploit state; alternatively use Pico/EDL.
+- Pattern observed (2026-12-05 afternoon): GhostLock windows land soon
+  after a bootloader/cold boot (13:21/13:41/13:59 successes), then the hit
+  rate degrades over repeated series (rootd20/21/22/23 exhausted without a
+  usable window; stage1 usually loses with GE=Enforcing/offline, or stage2
+  reaches permissive but the capable hook is not emptied). Stop blind
+  cycling; resume after a full power-off/power-on (cold boot) or via
+  Pico/EDL. Everything for the remaining steps is prepared:
+  hwi@8151 is empty on this unit -> target `bbss` (LBA 34, 8x4 KiB via
+  mmc_multi_s), then hwi_tool patch + mmc_wr_s CMD25 write, then TWRP.
