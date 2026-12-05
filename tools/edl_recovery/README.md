@@ -176,3 +176,35 @@ pliku, najpierw przeanalizować dump (m.in. „Data after chksum" w LK).
 GPT, so it lives in the boot-LUN container. `bootlun_find_hwi.py` will
 list it; dump/decode it during the read phase and treat it as a fallback
 lever only if the HWI insecure patch does not boot TWRP.
+
+## 2026-12-05 findings for the EDL session
+
+The LUN1 inner GPT (read from Android via GhostLock, sha a2f21424...):
+
+| partition | LBA range | notes |
+|-----------|-----------|-------|
+| hwi       | 8151..8158 | **empty on this unit** (zeros + 0x01) |
+| padr1     | 8150      | 1 sector |
+| bbss      | 34..206   | 86 KiB - expected HWI/BSI text/records |
+| sblr      | 207..902  | backup SBL |
+| devcfgr   | 903..979  | |
+| tzr       | 980..3962 | |
+| rpmr      | 3963..4303 | |
+| abootr    | 4304..8059 | backup aboot |
+
+EDL procedure update:
+1. `read_boot1_full.xml` + `read_boot2_full.xml` (safe, full LUNs).
+2. Locate the HWI text: `python3 tools/bootlun_find_hwi.py boot1_full.bin`
+   prints every `bbss_insecure`/`bsis_type`/`chksum` occurrence with its
+   absolute offset/sector and containing GPT partition. Expect it inside
+   `bbss` (34..206) given the empty `hwi` partition.
+3. Extract the 4 KiB block containing the `chksum` line, validate with
+   `tools/hwi_tool.py check`, patch `bbss_insecure=true`
+   (`hwi_tool.py set`), and write it back to the **exact sector** printed
+   by step 2 with `make_write_xml.py <sector> hwi_new.bin write_region.xml`
+   (8 sectors at LUN1).
+4. Boot TWRP (unsigned; insecure device). Verify `bbry_is_insecure: TRUE`
+   / "Ignoring auth failure on insecure device".
+
+Do not flash any `phyboot*`/`sblr`/`abootr` bootchain partitions; only the
+HWI text sector is modified.
