@@ -1409,3 +1409,15 @@ again outlived the action by only seconds. Next iteration: (a) start the
 reader as the FIRST root-shell command (before the kone `id` check), and
 (b) capture the log via the root shell itself (cat), so a reboot in the
 middle still leaves the log text on the host.
+
+### 2026-12-05 19:14 — ROOT CAUSE: rpmb node forces PARTITION_ACCESS=3 (RPMB)
+
+`cfg=0x0B` at open is NOT boot1: the kernel's RPMB driver sets
+EXT_CSD[179] PARTITION_ACCESS=3 (RPMB) when `/dev/block/mmcblk0rpmb` is
+opened, so every read through that node hits the RPMB area, and the first
+CMD18 is the only request the rpmb path serves before later ones return
+-110. The boot-LUN reads must use **/dev/block/mmcblk0** (the block
+device, standard mmc_blk_ioctl used by mmc-utils): CMD8 -> CMD6 boot1
+(R1B) -> CMD18 chunks -> CMD6 user(0). mmc_fast.c was switched to
+mmcblk0 (built 18:14/19:14) but the window rebooted before the push; push
+it first thing next window and run it from the root shell.
