@@ -520,3 +520,37 @@ Manual cable attempts already proved the XBL takes the dload path
 (`usb:force_eDL` x5, no LK log after), so the remaining issue is only the
 Sahara USB initialisation with a functional D+ -> the Pico's anchored
 short/release is expected to solve it.
+
+## BCB / device-info audit (root-dumped perm partition, 2026-12-05)
+
+The LK's recovery boot message (BCB) is stored in the **vtnvfs `perm`
+partition** as the `bootcontrolblock` record, not in the misc GPT partition:
+`_emmc_recovery_init` (0x8f630048) allocates 0x440 bytes and calls
+`emmc_get_recovery_msg` (0x8f62f8bc), which mounts `perm` and reads the
+`bootcontrolblock` value (the dump `perm.img` shows the record at 0x1e30:
+"bootcontrolblock" + "bootonce-bootloader"). Android writes the standard
+misc BCB; the LK syncs/uses the vtnvfs copy (vtnvfs validate_and_copy errors
+appear in the blog).
+
+BCB command vocabulary decoded from `_emmc_recovery_init`:
+- `boot-recovery` -> boot_into_recovery flag
+- `update-radio`, `update-bootchain`, `update-backup-bootchain`,
+  `update-pri-bootchain`, `update-pri-backup-bootchain` (bootchain update
+  containers with magic 0x7AB0007C primary / 0x779D7ECE backup)
+- `reset-device-info` (0x8f6d8d00) -> `reset_device_info` (0x8f62c414):
+  sets device+0x14 = 0 and rewrites the device-info record
+- `root-detect` (0x8f6d8d14) -> `set_device_root` (0x8f62c468):
+  sets device+0x14 = 1 and rewrites the record
+- `bootonce-bootloader` -> clears the BCB and reboots to fastboot
+
+Device-info record (`device` object, 0x8f793c54, 228 B; template in the
+image): magic `ANDROID-BOOT!`, +0x10 = 1, +0x1c = 1, +0xe0 = 1, others 0.
+Field +0x14 is the **root flag** toggled by the BCB commands above; it is
+NOT the unlock flag and does not affect HLOS verification. The writer is
+`write_device_info` (0x8f62bdc4) -> secure path keymaster cmd **0x203**
+(`write_device_info_rpmb` 0x8f62551c) or, when secure boot is disabled,
+`write_device_info_flash`/`_mmc` (0x8f62b17c / 0x8f62af70).
+
+Conclusion: the BCB store is not an unlock path. The insecure-mode lever
+(BSI `bbss_insecure`) and/or the AuthBoot token verification remain the
+targets; the EDL/Pico HWI edit is still the plan.
