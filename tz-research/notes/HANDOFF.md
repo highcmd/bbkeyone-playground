@@ -380,3 +380,7 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   GPT, so it lives in the boot-LUN container. EDL read phase should dump
   and decode it as a fallback lever (service/download flag?) if the HWI
   insecure patch does not boot TWRP.
+- Negative result: `bsis_type` is only validated (4 allowed values, same
+  continuation 0x8f63d410); it does not map to the insecure flag. Keep the
+  EDL payload to `bbss_insecure=true` (+FNV); bsis_disabled is not a
+  substitute lever on ABT975.
