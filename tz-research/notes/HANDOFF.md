@@ -404,3 +404,9 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   boot anyways"; the HLOS token verification (0x8f656494) still runs in
   product mode and fails for unsigned images. Only bbss_insecure=true (or
   the signed hlos_unsigned token) bypasses it.
+- IFAA schema advanced (static): full function-string table enumerated
+  (GetDeviceId/GetProtocolVersion/CheckCert/AuthenticatorVerifyDigest/
+  Rsa*/HmacSha1/Sha256/TaAddEntry/TaGetEntry/WriteFile + biometric QIS
+  helpers + TLV serializer). Corrected dispatch: main cmd 3..9 tbb at
+  0xa0e; there is no sub-command tbb — each case length-gates the u32 at
+  req+4 (cmd3 sub>7 -> 0xbf6 deep parser 0x722c; bare cmd3 fails cleanly).
