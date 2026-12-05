@@ -407,3 +407,33 @@ Next: EDL entry via the USB D+ -> GND cable (`cable_dload_check`), dump
 `hwi_read.bin`, identify the exact key set and FNV coverage, craft
 `hwi_new.bin` with `bbss_insecure=true` (or `bsis_type=bsis_disabled`) and a
 recomputed chksum, write it back, then flash/boot TWRP.
+
+## BSI device-info keys (from the LK cmdline in `blog.img`)
+
+The LK builds the kernel cmdline from the boot secure info; the blog contains:
+
+```
+androidboot.binfo.hwid=0xf24098b2  dtsid=0xf24098b2 rev=0x00090100
+androidboot.binfo.name=bbb100emea  product=bbb100 variant=emea subvariant=
+androidboot.binfo.bsis_type=bsis_lite
+androidboot.binfo.bbss_insecure=false
+androidboot.binfo.bbss_wp_type=permanent
+androidboot.binfo.backup_bc_ver=AAK171  primary_bc_ver=ABT975
+androidboot.binfo.pcb_name=PCB-61876-001-1  pop_name=POP-63134-001-1
+androidboot.binfo.pcb_rev=9  pop_rev=1  model=BBB100-2 ...
+```
+
+So `bbss_insecure` is a BSI key consumed by the XBL (0x8020518: strcmp with
+"true" -> "bbry_is_insecure: TRUE" + insecure flag) and by the LK
+(`bbry_target_hwi_init` 0x8f654438 -> insecure global -> `verify_hlos_image`
+skips verification). The BSI is assembled from the HWI text in the boot LUN
+plus the BBSS counters; the HWI's own integrity is only the FNV-1a `chksum`.
+
+The vtnvfs file list in the LK log also shows the debug-token slots
+(`dbg_console.tkn`, `adb_mode.tkn`, `system_dbg.tkn`, `pathtrust_mode.tkn`,
+`selinux_mode.tkn`, `hlos_unsigned.tkn`, `ddt.tkn`, `sw_rollback.tkn`) all
+"not found" and read through a *verified read* (`dbg_token_read failed
+verified read (-5)`), i.e. the tokens are signed and cannot be forged.
+
+The exact raw HWI text (key set + chksum coverage) still requires the EDL
+read of physical partition 1 sector 8151.
