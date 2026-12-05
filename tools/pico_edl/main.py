@@ -1,16 +1,21 @@
 # Minimal Pico-only EDL trigger (copy as main.py on the Pico).
-# Wiring: GP2 <-> phone-side USB D+ (tap the green wire of the cut cable,
-#         keep the PC-side D+ connected to the same node), GND common.
-# Behaviour: waits (Hi-Z) for the phone's USB PHY to raise D+ at boot, then
-# hard-shorts D+ to GND for HOLD_MS and releases, anchoring the EDL short to
-# the phone's own boot event.
+# Wiring: GP2 <-> the SAME phone-side D+ point the owner shorts by hand
+#         (the earlier tap on the "green" wire had no electrical effect on
+#         the phone - a 2 s GP2 short did not drop the USB device), GND
+#         common, PC-side D+ still connected.
+# Behaviour: waits (Hi-Z) for the phone's USB PHY to raise D+ at boot, lets
+# the BC1.2 SDP classification latch (~2 ms), then hard-shorts D+ to GND
+# through the ~65 ms force_eDL decision and releases.
+#
+# blog evidence (2026-12-05): a D+ short present before power-on prevents the
+# `usb:: sdp` classification and NO dload path is taken; with sdp latched the
+# XBL logs `usb:force_eDL` 65 ms after the check start. Hence RISE_DELAY_MS
+# must be > the sdp sample (~2 ms) and HOLD_MS must cover the decision.
 import machine, time
 
 DP = 2
-# Blog timing: D+ rise at ~1.468 s, force_eDL decision at ~1.531 s (~63 ms
-# later, observed high phase up to ~130 ms). The short must still be
-# asserted at the decision instant, so hold well past the whole window.
-HOLD_MS = 300
+RISE_DELAY_MS = 8    # let "usb:: sdp" latch before grounding the line
+HOLD_MS = 150        # cover the +65 ms force_eDL decision with margin
 RETRY_MS = 700
 
 def wait_high(timeout_ms=90000):
@@ -24,6 +29,7 @@ def wait_high(timeout_ms=90000):
 
 while True:
     if wait_high():
+        time.sleep_ms(RISE_DELAY_MS)
         machine.Pin(DP, machine.Pin.OUT, value=0)  # short
         time.sleep_ms(HOLD_MS)
         machine.Pin(DP, machine.Pin.IN)            # release

@@ -77,3 +77,17 @@ phone-side D+ node (PC-side D+ still connected), GND common. The Pico watches
 D+ until the phone raises it (PHY attach during boot), shorts it for 50 ms,
 releases, and repeats. Power the phone on with the Pico running; if the first
 D+ high happens at the XBL check, the EDL signature is presented exactly then.
+
+## Update 2026-12-05: SDP latch comes first; current tap is electrically dead
+
+The `blog` ring (dumped from a live root window) shows the recent boots
+with the short applied before power-on have **no** `usb::` line at all in
+`USB D+ check` - the BC1.2 SDP classification was suppressed. When SDP is
+seen the log reads `USB D+ check, Start` -> `usb:: sdp` (+1.9 ms) ->
+`usb:force_eDL` (+65 ms). So the short must start AFTER the SDP latch but
+still be low at the +65 ms decision: `main.py` now delays
+`RISE_DELAY_MS = 8` ms after the D+ rise and holds `HOLD_MS = 150` ms.
+
+Electrical check: a 2 s GP2-driven low on the old tap did NOT drop the
+phone off USB while a manual short on the exposed green/black wires did,
+so GP2 must be re-tapped onto exactly the point the owner shorts by hand.
