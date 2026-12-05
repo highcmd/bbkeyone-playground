@@ -425,3 +425,14 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   Android and the boot chain cleared the flag (next BEFORE=0). Kernel:
   "disable download mode on MP branch" (download_mode=0, Task 6316803);
   DT lacks emergency_download_mode. => only cable/D+ (Pico) reaches EDL.
+- CMD6 root-cause fix (2026-12-05 13:22): all earlier "boot LUN" reads
+  were actually RPMB because swarg() put the EXT_CSD index at bit 8
+  instead of bit 16 (179<<8 vs 179<<16); the card silently rejected every
+  PARTITION_ACCESS switch (R1 error not checked by the driver), which also
+  explains the second-batch EIO/hangs and the 16/64KB crashes. Fixed in
+  the one-shot reader (target sector from /data/local/tmp/target_sector,
+  one 4KB batch per window, result chunk.bin + chunk_done). Status: the
+  device went offline during the first corrected-switch window and has
+  not re-enumerated yet; when it is back, run one window to read
+  container sector 0 and check for the inner GPT ("EFI PART" at 0x200),
+  then set target_sector to the HWI partition's start sector.
