@@ -941,3 +941,28 @@ Traced the LK's BCB `update-*bootchain` handlers (0x8f6329fc region):
 Conclusion: all software write paths into boot-LUN1 (fastboot flash,
 BCB update-*, bootchain updater) funnel through the HWI `bbss_wp_type`
 gate; EDL (which bypasses the LK entirely) remains the only route.
+
+## MFI cmdline marker is NOT an AuthBoot bypass in product mode (2026-12-05)
+
+Follow-up to the factory-mode analysis, to prevent a wasted device test:
+setting `androidboot.imagetype=mfi` in the boot image changes the image
+type (bbry_set_image_type 0x8f6578c4 -> flag 0x8f7cc9ac) and, on the NV
+check path, lets a secure device proceed with "NV Signature verification
+failed, proceeding with boot anyways" (0x8f62d0a0: is_secure -> if MFI,
+0x8f62d0d4 log and continue). But that path returns to 0x8f62c9d4, which
+still executes the HLOS token verification:
+
+- 0x8f62ca1c..0x8f62ca2c: bl 0x8f656494 (verify_hlos_image) with the
+  stock bootsig token; a mismatched unsigned image fails the ECC check at
+  0x8f6563a8.
+- The common failure exit 0x8f6564dc checks is_secure; in product mode
+  (secure, no hlos_unsigned token) it blinks the rollback code and
+  returns 0.
+- The caller then requires factory mode (get_boot_mode()==0) at
+  0x8f62ca44; otherwise it fails at 0x8f62d140.
+
+So MFI helps only inside factory mode (SFI-vs-MFI classification), and
+the insecure flag is what bypasses the token failure. Do not flash an
+MFI-only TWRP image in product mode expecting it to boot: the token check
+still fails. The order of levers is: `bbss_insecure=true` (or the signed
+`hlos_unsigned` token) -> then any unsigned image boots.
