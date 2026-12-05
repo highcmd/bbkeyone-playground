@@ -21,4 +21,18 @@ while [ $i -lt $MAX ]; do
   sleep 3
   i=$((i+1))
 done
+# Start the MMC HWI helper early: this runs pre-window, where exec from
+# /data is allowed; the helper then waits for the GhostLock capable window.
+if [ -x /data/local/tmp/mmc_one ]; then
+  if command -v setsid >/dev/null 2>&1; then
+    ( setsid /data/local/tmp/mmc_one >/data/local/tmp/mmc_one.log 2>&1 & )
+  else
+    ( /data/local/tmp/mmc_one >/data/local/tmp/mmc_one.log 2>&1 & )
+  fi
+  echo "mmc_one started"
+fi
+if [ -x /data/local/tmp/blog_dump.sh ]; then
+  ( setsid /data/local/tmp/blog_dump.sh >/data/local/tmp/blog_dump.log 2>&1 & )
+  echo "blog_dump started"
+fi
 uptime

@@ -7,7 +7,10 @@
 import machine, time
 
 DP = 2
-HOLD_MS = 50
+# Blog timing: D+ rise at ~1.468 s, force_eDL decision at ~1.531 s (~63 ms
+# later, observed high phase up to ~130 ms). The short must still be
+# asserted at the decision instant, so hold well past the whole window.
+HOLD_MS = 300
 RETRY_MS = 700
 
 def wait_high(timeout_ms=90000):

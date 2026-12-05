@@ -1162,3 +1162,86 @@ Caveats: the target phone currently has adbd stuck "offline" after many
 exploit cycles (physical reboot needed); host xHCI 0000:67:00.4 wedges on
 re-enumeration (watchdog script in the job tmp; not required for the
 on-device helper, only for adb).
+
+## Pico GP2 tap audit + the proven manual EDL sequence (2026-12-05, eve)
+
+Pico wired GP2 -> phone-side "green" wire (user-confirmed direct), GND
+common; `main.py` (HOLD_MS swept 50 -> 65 -> 300 ms) never produced
+`05c6:9008`. Decisive test: while the phone was enumerated (0fca:803a
+mass-storage), GP2 was driven low for 2 s from the Pico. The device did
+NOT drop off the bus -- a hard short on the live D+ always kills HS
+enumeration, so **the GP2 tap is not on the phone<->PC D+ net** (nonstandard
+cable colour, series element, or the wrong point). The Pico alone cannot
+present the `force_eDL` signature on this wiring. The Pico was left with a
+neutral `main.py` (GP2 Hi-Z) so it cannot disturb adb/exploit cycles.
+
+What is proven to work (blog4.img, five boots): with D+ hard-grounded at
+power-on and the cable in the PC, XBL logs `usb:: sdp` then
+`usb:force_eDL`, saves logs and never jumps to LK. Sahara then cannot
+enumerate because D+ is still held low. Correct sequence:
+
+1. Apply the D+->GND short (known-good modified cable / jumper).
+2. Power the phone on with the cable in the PC (short already applied).
+3. Wait ~4 s (XBL D+ check at ~1.5 s; force_eDL at ~1.56 s).
+4. Open the short.
+5. Unplug/re-plug the PC end of the cable to re-cycle VBUS so the dload
+   USB stack re-initialises with a functional D+.
+6. `05c6:9008` should enumerate; run `qdl` with the ABT975 programmer.
+
+Do not hold the short across step 5 (Sahara enumeration needs a live D+).
+
+## New range reader: mmc_seq (CMD6 encoding corrected) (2026-12-05, eve)
+
+The persisted `mmc_one_s.c` / `mmc_wr_s.c` still carried the bad CMD6
+argument (index 179 at bit 8); only `mmc_one.c` had the fix. New
+`mmc_seq.c` (started pre-window as `/data/local/tmp/mmc_one`) reads a
+configurable range of 4 KiB chunks with the correct
+`swarg = (3<<26)|(3<<24)|(179<<16)|(val<<8)`, always reads LUN1 sector 0
+as a GPT control (`gpt_check.bin`), and is resumable via per-chunk
+`.done` markers (`b<sec>.bin`, `b<sec>.done`, `seq_done`). Range from
+`target_sector` / `target_chunks`; first run 34 + 22 chunks for `bbss`.
+`mmc_wr_s.c` had the same latent bug and was rebuilt with the fix.
+
+Instrumentation added after the first window: `mmc_seq` now prints the
+return code of every `CMD6 boot1`, `CMD18` and `CMD6 user`, and waits
+200 ms after the switch; host wrapper `tools/blog_dump.sh` (started by
+`wait_mem.sh` next to `mmc_one`) dumps the `blog` GPT partition once the
+capable window is active, so the XBL `USB D+ check` log can be read after
+an EDL attempt without a separate session.
+
+## Manual D+ short vs Pico: electrical result (2026-12-05, later)
+
+Whether the short reaches the phone is now answered: while the phone was
+enumerated (`0fca:803a`, charging USB), the owner's **manual** D+->GND
+short dropped it off the bus and it re-enumerated afterwards (observed
+live twice). The Pico did the same experiment for 2 s with **no** effect
+(see above), so the Pico's GP2 tap is mis-wired; the manual short on the
+exposed green/black wires is electrically effective.
+
+EDL still did not trigger, across: (a) short applied before plugging the
+cable with the short held 5 s; (b) held until the charging icon appeared
+(~10-15 s); (c) short held, normal boot forced with POWER, release ~5 s
+after the logo, then VBUS re-plug. Every attempt ended in Android/charger
+mode (803a/8041; one power-key boot reached Android 8041). Possible
+causes, in order: the phone did not actually re-run XBL with the short
+asserted (unplugging from charger mode does not always power off before
+re-plugging; a power-key boot starts XBL before the hand can settle), or
+the `cable_dload_check` path is only taken when the short is present from
+PBL onward (the blog4 cable was permanently shorted).
+Next diagnostic: dump `blog` after an attempt and look for
+`USB D+ check` / `usb:: sdp` / `usb:force_eDL` in the newest BBSS entry.
+
+## XBL BSI provenance (2026-12-05, static)
+
+`tz-research/artifacts/device/tzresearch/sbl1.img` (ELF32 ARM, 7 phdrs,
+entry 0x80091c0): strings for the BSI keys are **absent** except
+`bbss_insecure` (file 0x1EFEC, VA ~0x8020xx); there is no
+`bsis_type`/`pcb_name`/`hwi`/`BackupBC` string. So XBL does not build the
+BSI from the HWI text - it consumes a prebuilt BSI blob (built before XBL
+loads, i.e. by PBL from the boot-LUN HWI) and only tests the
+`bbss_insecure` flag. This supports editing the HWI text in the boot LUN:
+both XBL and LK would see the flipped flag.
+
+The FNV-1a pair (seed 0x811c9dc5, prime 0x01000193) in the XBL image is
+the **vtnvfs** hasher (`%s:vtnvfs:%s:%s(%d):filename %s too long`
+strings follow the literal pool at file 0x3295C), not the HWI parser.
