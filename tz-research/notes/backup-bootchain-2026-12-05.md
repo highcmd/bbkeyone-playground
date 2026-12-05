@@ -918,3 +918,26 @@ Static check of the `bsis_type` consumer in the ABT975 LK:
 
 Conclusion: keep the EDL payload as `bbss_insecure=true` (+ FNV). The
 `bsis_type` edit is optional and not expected to change security.
+
+## BCB bootchain-update shortcut is gated by the same wp_type string (2026-12-05)
+
+Traced the LK's BCB `update-*bootchain` handlers (0x8f6329fc region):
+
+- The BCB message (0x800-byte buffer, read via 0x8f63224c) is compared
+  against "boot-recovery"/"update-bootchain"/"update-backup-bootchain"/
+  "update-pri-bootchain"/... at 0x8f632ae4..0x8f632b54; a recognized
+  update command sets global 0x8f7cb528=1 and logs "Updating bootchain".
+- Payload at +0x40 is a partition name (length <= 0x24); the handler
+  looks it up (0x8f6075d0), reads the container from it via mmc
+  (0x8f61094c), and checks the first word against **0x07AB007C** or
+  **0x779D7ECE** (the bootchain-container magics).
+- It then calls `write_phyboot` (0x8f636208) at **0x8f632f80** (and from
+  the other update path at 0x8f62f314). `write_phyboot` refuses when
+  `bbss_wp_type == "permanent"` ("Can't update perm WP device!").
+- Therefore the BCB update route cannot write the HWI/bootchain on this
+  unit: it is gated by the exact same HWI value we would have to change
+  via EDL. There is no independent Android-side shortcut through BCB.
+
+Conclusion: all software write paths into boot-LUN1 (fastboot flash,
+BCB update-*, bootchain updater) funnel through the HWI `bbss_wp_type`
+gate; EDL (which bypasses the LK entirely) remains the only route.
