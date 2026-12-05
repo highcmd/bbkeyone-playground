@@ -195,3 +195,53 @@ GhostLock root dump (`boot0`, `boot1`, `devinfo`, `sbl1`, `tz`, `aboot`,
    backup LK could run under the 2017 backup XBL) and whether the container
    carries external hashes;
 3. confirm the primary XBL version (sbl1 dump vs the ABT975 sbl1_signed.mbn).
+
+## Bootloader log forensics (blog partition dump, GhostLock root)
+
+GhostLock root (won on cycle 2) dumped `sbl1`, `tz`, `aboot`, `devinfo`,
+`blog` (1 MB), `fsg`, `nvuser`, `rcause` and `/proc/cmdline`. The eMMC boot
+LUNs are **not exposed** in Android (`/dev/block/mmcblk0boot*` absent), so
+the BackupBC container can only be read/written through EDL/firehose.
+
+Findings from `blog.img`:
+
+- `sbl1.img` is byte-identical to `autoloader_abt975/.../sbl1_signed.mbn`
+  for the whole 373,920-byte image -> the primary XBL is ABT975 (2019).
+- XBL log lines: `Loading PRIMARY SBL` / `Authenticating SBL` /
+  `Sig info: ec_agent, 20190328.100103, APBC`.
+- Backup-chain boot lines: `Backup boot key combo active` ->
+  `Loading BACKUP SBL` -> `Authenticating SBL` ->
+  `Sig info: ec_agent, 20170317.203341, APBC`. The **primary 2019 XBL
+  loads and authenticates the 2017 backup SBL** (APBC signature); the
+  backup chain is not PBL-selected.
+- LK fastboot device log (from an earlier session):
+  `reboot_mode=0x77665500` -> `Saved-Hard_reboot mode:0x10` ->
+  `BCB command: "bootonce-bootloader"` -> `fastboot_init()`.
+- `reboot_device` (2017 LK 0x8f6251c4) sets PMIC scratch reg `0x88e`
+  bit `0x10` when the reason is `0x77665500`; `check_dvdd_hard_reboot_mode`
+  (0x8f625164) reads it back in `aboot_init`; `r7 == 0x10` sets the fastboot
+  flag (0x8f62e164-0x8f62e184) before `fastboot_init` (0x8f62f544).
+- The failed aboot-swap boot produced **3 evenly spaced LED blinks**. Per
+  the LED error encoder (`report_error`/`roll_error_blink_code`,
+  popcount of the code), 3 blinks = code `0x7` = the LK path
+  `report_error(7)` ("No sig partition found"), whereas the XBL SHA auth
+  failure `0x72` would be 4 blinks. This indicates the 2019 XBL **did boot
+  the hashless AAO LK**, and the LK failed at its own boot image/signature
+  partition lookup (2017 LK environment vs 2019 boot chain).
+- The reason `fastboot reboot-bootloader` from the 2019 LK did not get the
+  2017 AAO LK into fastboot is attributed to the reboot-reason/BCB path
+  being consumed/cleared before 2017-LK parsing.
+
+## Next route (in progress)
+
+Write the patched AAO LK to the primary `aboot` partition from **Android
+root** (`dd` in a GhostLock window; aboot is a normal GPT partition and
+writable by uid 0 + permissive SELinux), then issue `adb reboot bootloader`
+from Android so the Android init writes the standard IMEM reboot reason and
+the `bootonce-bootloader` BCB that the 2017 LK parses -> the AAO LK should
+enter fastboot. Then `fastboot oem set-product-mode` runs the patched
+handler (`mov r0,#1` -> `mov r0,#0` at the 2017 LK's 0x8f632ce4) and calls
+`set_bootmode(0,0)` -> RPMB record 2012 = FACTORY_MODE.
+
+Recovery if it fails: POWER+VOLUME_UP -> backup chain -> `fastboot flash
+aboot <stock ABT975>` (verified twice today).
