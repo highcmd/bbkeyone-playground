@@ -136,3 +136,12 @@ the absolute offset/sector of `bbss_insecure`/`bsis_type`/`chksum` text —
 either in the physical region (sector 8151) or inside a container
 partition. Use that exact sector for the write step and keep the write to
 the 8-sector HWI block; do not touch `phyboot*` bootchain image partitions.
+
+**Important HWI-content check (BBSS ambiguity).** After the read, inspect
+the HWI text with `hwi_tool.py show`. The LK also has an inner-GPT **BBSS**
+partition (`"Unable to find BBSS partition"`, container partition record of
+0x19a8 bytes). If the HWI text does **not** contain a `bbss_insecure` line,
+do not write it blindly: run `bootlun_find_hwi.py`, extract the inner
+partitions, and analyse the BBSS record first (the effective insecure flag
+may live there). Only the "HWI text contains bbss_insecure=false" case has
+a confirmed patch path.

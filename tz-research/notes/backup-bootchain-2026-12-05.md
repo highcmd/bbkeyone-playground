@@ -719,3 +719,37 @@ compiled OEM permission table assigns `oem set-factory-mode` auth type 6
 auth handshake (recovered by a USB port reset). The phyboot/HWI partitions
 are not exposed via `getvar partition-size`, so there is no fastboot path
 to the HWI.
+
+## BBSS partition vs HWI text — EDL decision point (2026-12-05, static)
+
+Further static analysis of the ABT975 LK shows the bootchain container
+carries its own inner GPT with a partition named **BBSS**, in addition to
+`phyboot0/phyboot0hwi/phyboothwi/phyboot1/phyboot1hwi`:
+
+- `write_phyboot` (0x8f636208, the bootchain update path) parses the
+  container GPT (128-byte entries, name at entry+0x38 compared as UTF-16)
+  and looks for the BBSS partition; on miss it logs **"Unable to find BBSS
+  partition"** (0x8f6ded38). It copies 0x19a8 bytes from the BBSS partition
+  (start_lba * sector_size + 0x1000) and processes them.
+- The LK also has HWI text parsing (0x8f63d054, FNV-1a seed 0x811c9dc5)
+  and a BSI merge path: the HWI loader parses the text, reads BSI keys
+  `product`/`variant`, then commits/validates via 0x8f65c8f8 -> 0x8f65cc70.
+- `bsi_init` (0x8f657050 region) consumes the BSI table populated from the
+  HWI text and, for `bbss_insecure` specifically, **writes "false" into the
+  BSI store when the key is missing** (bsi_update at 0x8f65725c). This is
+  only correct if the HWI text normally carries `bbss_insecure`.
+- Open question: whether the effective `bbss_insecure` the LK reads comes
+  from the HWI text (edit works) or from the BBSS partition / SMEM
+  (SMEM_ID_VENDOR1 error string exists) or from a value the 2019 XBL
+  derives itself. The XBL contains the `bbss_insecure` key but no FNV-1a
+  seed, so it cannot parse the checksummed HWI text the same way — it must
+  use another source (BBSS binary or SMEM).
+- The autoloader's `oem switch-bootchain:<slot>` / `getvar bootchain-slots`
+  feature is NOT present in the ABT975 LK (no such strings), so slot
+  switching is not available on this build.
+
+EDL session rule: after reading the HWI text, **verify that the text
+actually contains `bbss_insecure=false`**. If it does, the planned edit
+(add/replace with `bbss_insecure=true`, recompute FNV) is valid. If it does
+not, do not write the HWI: dump the inner GPT, locate the BBSS partition,
+and analyse its 0x19a8-byte record before deciding where to patch.
