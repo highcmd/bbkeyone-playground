@@ -52,3 +52,20 @@ For each attempt power the phone OFF (long POWER press expected), then press
 Enter; the script runs `edl.run(pre,hold)` on the Pico and watches lsusb for
 `05c6:9008`. Once found, `qdl` can be run with the ABT975 programmer and
 `tools/edl_recovery/read_backupbc_hwi.xml`.
+
+
+## Variant E (Pico only, no transistor, no VBUS switching)
+
+GP2 -> phone-side D+ (and GND common); nothing else. `edl.run_sniff()` holds
+GP2 as a high-Z input until the phone's PHY pulls D+ high at the XBL check,
+then drives D+ low for `hold_ms` and releases. This anchors the short to the
+phone's own boot event, removing all manual timing.
+
+Host-side trigger (REPL over /dev/ttyACM0):
+
+```
+import edl; print(edl.run_sniff(50,0))
+```
+
+Power the phone on while the call is running. Tune `hold_ms` (20-120) and
+`rise_delay_ms` (0-20) by sweep until `05c6:9008` appears.

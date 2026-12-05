@@ -34,3 +34,25 @@ def run(pre_ms=1300, hold_ms=300, vbus_off_ms=600):
 
 def off():
     VBUS.value(0); dp_release()
+
+
+def run_sniff(hold_ms=50, rise_delay_ms=0, timeout_s=60):
+    """Pico-only mode (no VBUS switching, no transistor).
+
+    GP2 sits on the phone-side D+ line as an input. The Pico waits for the
+    phone's USB PHY to pull D+ high (the XBL D+ check), then drives D+ hard
+    low for hold_ms and releases (Hi-Z) so the Sahara USB stack can
+    enumerate. Power the phone on manually while this runs.
+    """
+    pin = machine.Pin(DP_PIN, machine.Pin.IN)
+    t0 = time.ticks_ms()
+    while pin.value() == 0:
+        if time.ticks_diff(time.ticks_ms(), t0) > timeout_s * 1000:
+            return False
+        time.sleep_ms(1)
+    if rise_delay_ms:
+        time.sleep_ms(rise_delay_ms)
+    machine.Pin(DP_PIN, machine.Pin.OUT, value=0)
+    time.sleep_ms(hold_ms)
+    machine.Pin(DP_PIN, machine.Pin.IN)
+    return True
