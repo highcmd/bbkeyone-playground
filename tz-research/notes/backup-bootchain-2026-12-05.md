@@ -1398,3 +1398,14 @@ filesystem writes before that. Next reader iteration must (a) verify
 EXT_CSD[179]&7 == 0 (user) BEFORE switching, (b) switch to boot1, read
 ONE 4 KiB chunk, switch back immediately, and (c) verify access == 0
 before the next chunk - abort the run if the restore does not verify.
+
+### 2026-12-05 18:54 — ROOT landed, reader launch missed the reboot
+
+Phase-8 try 1 (0x90000000) reached ROOT; post_root.sh got a working root
+shell (ok=1) and issued READER_GO, but the phone rebooted immediately:
+adb went offline ("No such device") and mmc_fast.log was absent after
+recovery, i.e. the setsid launch never created the log. The window once
+again outlived the action by only seconds. Next iteration: (a) start the
+reader as the FIRST root-shell command (before the kone `id` check), and
+(b) capture the log via the root shell itself (cat), so a reboot in the
+middle still leaves the log text on the host.
