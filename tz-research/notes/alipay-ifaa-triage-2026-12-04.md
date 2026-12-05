@@ -808,3 +808,21 @@ Next audit targets: 0x7324 (len 1 path), 0x740a, 0x7634, 0x7696, and the
 shared 0x755a; check whether the length classes validate the *remaining*
 length before 0x9598 copies/uses the payload (the pre-pass already hints
 at offset arithmetic worth fuzzing with a root-window oracle).
+
+## Update 2026-12-05 (3): cmd3 class handlers 0x7324/0x740a and helper 0x9598
+
+- Helper **0x9598**: constructor for a 0x30-byte structure — alloc (0x956c)
+  with size 0x30, stores pointer+size, calls 0x6c58(ptr,0x30,1), then
+  0x7f60; returns 0x7a000003 on NULL-input and 0x7a000006 on alloc
+  failure. Not a payload parser.
+- 0x950c = LE u32 reader used by the length fields.
+- len=1 class (0x7324): builds a small struct via 0x9598 and returns a
+  status (0x7a00xxxx codes).
+- len=2 class (0x740a): reads u32 `v` at r7, checks `remaining >= v+4`
+  (0x741a..0x7430) before using pointer r7+4, then calls 0x96e8 with a
+  {ptr,len} struct and logs. This path has a proper bounds check.
+- The class handlers therefore build/validate structured objects and call
+  crypto helpers; no unchecked memcpy spotted in these two. The remaining
+  audit points are 0x7634 (len=4), 0x7696 (len=8), the shared 0x755a
+  path, and the offset/len pre-pass at 0x726c..0x72aa (still the best
+  candidate for an offset-confusion bug).

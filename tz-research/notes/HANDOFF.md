@@ -415,3 +415,7 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   0x7312/table 0x7316 -> 0x7324/0x740a/0x755a/0x7634/0x7696); candidate
   offset/len confusion in the optional-field pre-pass (len not decremented
   when the second field is too short). Next: audit the class handlers.
+- IFAA class handlers: 0x9598 = 0x30-byte struct ctor (err 0x7a000003/6);
+  len=2 path 0x740a does check remaining>=v+4 before use; len=1 0x7324
+  builds via 0x9598. Remaining audit: 0x7634/0x7696/0x755a and the
+  offset/len pre-pass 0x726c..0x72aa.
