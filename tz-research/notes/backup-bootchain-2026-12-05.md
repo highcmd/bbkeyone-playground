@@ -1042,3 +1042,29 @@ Next: when the device is back, retry with a launcher that restarts the
 helper after each boot while rootd cycles (reboot mode) so the helper
 survives rootd's reboots; if the batch succeeds, validate the HWI with
 `tools/hwi_tool.py check` before crafting the insecure write.
+
+## EDL-free boot-LUN read: first success, then batch-transition EIO (2026-12-05)
+
+- The atomic RPMB batch works from a GhostLock window: a single 8-sector
+  read at LUN1 sector 8151 succeeded (batch rc=0, resp=0x0900), but that
+  physical HWI region is **empty on this unit** (4094 zero bytes + one 0x01
+  byte at 0x1FD), so the real HWI must live in an inner-GPT partition of
+  the bootchain container (phyboothwi), which requires reading the whole
+  boot LUN.
+- A full-LUN reader (64 batches x 64 KB) crashed the device twice right
+  after stage 2. Switching to the proven 4 KB batch size revealed the real
+  issue: **the first batch (sectors 0-7) succeeds, the second batch
+  (sector 8) returns -EIO**, every retry. The likely cause is the
+  boot1->RPMB restore at the end of each batch (the driver's final CMD13
+  status poll in RPMB mode, or a card state issue after repeated
+  boot<->RPMB transitions).
+- Workaround under test: end each batch by restoring PARTITION_ACCESS to
+  the **user area (0)** instead of RPMB. Between batches the card is then
+  in a valid user-area state (safe for normal I/O), and the driver's next
+  part_switch re-syncs its cached state. Helpers are wired into the kit's
+  wait_mem.sh so they always start pre-window (exec from /data is allowed
+  before GhostLock empties the capable hook).
+- The boot-LUN reader writes /data/local/tmp/lun1.bin (4 MiB) and
+  /data/local/tmp/lun1_done; a host watcher pulls and verifies the size.
+  Once the inner GPT is parsed, the HWI partition and its exact sector are
+  identified for the insecure patch (same atomic batch, CMD25).
