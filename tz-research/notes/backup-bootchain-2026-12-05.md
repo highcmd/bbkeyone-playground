@@ -671,3 +671,51 @@ HWI, probe a same-bytes write, then set `bbss_insecure=true` and boot
 Alternative if EDL stays unavailable: win full root (KGSL), remount mmcblk0
 filesystems read-only, and issue the CMD6 PARTITION_ACCESS switch + CMD17/24
 to LUN1 sector 8151 from a helper (race-sensitive, EDL strongly preferred).
+
+## ABT975 verify_hlos_image: insecure bypass covers ALL failures (2026-12-05)
+
+Static proof that `bbss_insecure=true` makes the 2019 LK accept any unsigned
+HLOS image (product mode, factory mode not needed):
+
+- `verify_hlos_image` = **0x8f656494** (called once from the boot flow at
+  0x8f62ca2c with the image buffer and the token buffer at 0x8f7c5c00).
+- Token header check at 0x8f6564a8: first dword compared with
+  **0x0EF50B53**. The stock `sig/boot.img.sig` begins with `53 0b f5 0e`
+  (type ADBI), so the header matches and the token is parsed.
+- The ECDSA/ECC verify is 0x8f6563a8; any failure path logs e.g.
+  "Image verify failed" (0x8f6e3e84), "Invalid key ID" (0x8f6e3e74),
+  "Signature not found!" (0x8f6e3e40) and then **jumps to the common
+  failure exit 0x8f6564dc**.
+- 0x8f6564dc first calls `is_secure` = **0x8f6577e4**, which reads the
+  insecure flag at **0x8f798fb4** (set by `bbry_target_hwi_init`
+  0x8f657080 from BSI `bbss_insecure=="true"`; 1 = insecure) and returns
+  `1 - flag` (0 = insecure, 1 = secure).
+  - insecure (returns 0): logs **"Ignoring auth failure on insecure
+    device"** (0x8f6e3fdc) and returns **1 = verification success**.
+    This is the same common exit for token-magic mismatch, ECC failure and
+    key-ID errors, i.e. it covers the case where the stock bootsig token
+    is still present but does not match the flashed image.
+  - secure (returns 1): checks the signed `hlos_unsigned.tkn` debug token
+    (0x8f63ee04); if active logs "Debug token hlos_unsigned is active.
+    Skipping image verification" (0x8f6e4008) and returns 1; otherwise
+    blinks the rollback code and returns 0.
+- Caller: on success (r0=1) it skips the factory-mode check and continues
+  booting (0x8f62ca5c). On failure it requires `get_boot_mode()==0`
+  (factory) else fails (0x8f62d140; EXPIRED FACTORY blinks 0xf).
+- Image classification (factory-mode-only gate) is
+  `bbry_set_image_type` 0x8f6578c4 -> flag 0x8f7cc9ac (1 = MFI); stock
+  boot.img cmdline carries `androidboot.imagetype=sfi`.
+
+Consequence: the EDL HWI edit (`bbss_insecure=true`, recomputed FNV-1a
+chksum) is sufficient to boot an unsigned TWRP/LineageOS image in PRODUCT
+mode with the stock bootsig token still in place; neither the factory-mode
+RPMB state nor the AuthBoot fastboot whitelist is involved.
+
+Additional AuthBoot observations from the live fastboot session: the
+compiled OEM permission table assigns `oem set-factory-mode` auth type 6
+(denied: "authboot command permission denied"), while
+`oem set-product-mode` (type 1, no device password set) succeeds;
+`fastboot boot` is "unknown command"; `fastboot flash boot` hangs on the
+auth handshake (recovered by a USB port reset). The phyboot/HWI partitions
+are not exposed via `getvar partition-size`, so there is no fastboot path
+to the HWI.
