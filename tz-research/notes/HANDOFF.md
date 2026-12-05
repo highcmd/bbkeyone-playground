@@ -394,3 +394,8 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   strings (cmd/rsp size checks), SFS path authorization, framework
   handlers at 0xd3c/0xdcc/0x11e8/0x1180. No exploit yet; GOT-relative
   addressing complicates xrefs; reachability on EMEA unconfirmed.
+- isdbtmm reachability: vendor PlayReady provisioning uses QSEECom TA
+  "drmprov" (libtzdrmgenprov.so), not isdbtmm; no HLOS reference to
+  isdbtmm found and ISDB-T is unused on EMEA -> deprioritize. TAs live in
+  the permission-denied `firmware` partition; drmprov is a future TEE
+  target once /firmware is readable (root/EDL).

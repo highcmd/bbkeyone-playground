@@ -79,3 +79,29 @@ First-pass only; no exploit identified yet. The main unlock lever remains
 the HWI `bbss_insecure` edit via EDL (see backup-bootchain notes); this TA
 is a long-shot alternative that would only matter if it yields QSEE
 code execution and a subsequent TEE-kernel/RPMB/BSI path.
+
+## Reachability check (2026-12-05, adb, SELinux Enforcing)
+
+- `/firmware` and `/firmware/image` are permission-denied for `shell` under
+  Enforcing (the TA files exist there; earlier artifacts were pulled in a
+  permissive window).
+- Running DRM stack on the device: `android.hardware.drm@1.0-service`,
+  `...drm@1.0-service.widevine`, `mediadrmserver`, `drmserver`,
+  `android.hardware.cas@1.0-service`. No ISDB-T/TV clients.
+- Vendor DRM files: `/vendor/lib/libsdedrm.so`, `libtzdrmgenprov.so`,
+  `libdrmfs.so`, `libdrm.so`, `libtzdrmgenprov.so`; binaries
+  `StoreKeybox`, `cplay`, `qcdrm`, `mediadrm`, `mediacas`.
+- `libtzdrmgenprov.so` (PlayReady provisioning client) uses QSEECom with
+  TA name **"drmprov"** (`QSEECom_start_app`, app_dir `/firmware/image`
+  or `/system/etc/firmware`; strings `drmprov`, `pkwpr::playready_*`,
+  `drm_app_save_qsee_ipc_wrapped_keys`). No reference to `isdbtmm`.
+- No binary in `/vendor` or `/system` we sampled references `isdbtmm`;
+  the autoloader images (`oem_common.img` etc.) do not contain it either
+  (TAs live in the `firmware` partition, not shipped in the autoloader).
+
+Conclusion: the PlayReady provisioning path targets a separate **drmprov**
+TA; `isdbtmm` has no identified HLOS client on this EMEA build and ISDB-T
+is unused -> likely dormant. Deprioritize the isdbtmm thread unless
+`/firmware` becomes readable (root/EDL) and a client is found. `drmprov`
+is the more relevant PlayReady TA for future TEE work (not in the current
+artifacts).
