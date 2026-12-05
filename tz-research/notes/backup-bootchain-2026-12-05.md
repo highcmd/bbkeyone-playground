@@ -245,3 +245,40 @@ handler (`mov r0,#1` -> `mov r0,#0` at the 2017 LK's 0x8f632ce4) and calls
 
 Recovery if it fails: POWER+VOLUME_UP -> backup chain -> `fastboot flash
 aboot <stock ABT975>` (verified twice today).
+
+## Patched native ABT975 LK test (hash segment updated) — 3 blinks again
+
+`/tmp/abt975_aboot_factory.mbn` = stock ABT975 LK with `cmd_oem_set_product_mode`
+patched (`01 00 a0 e3` -> `00 00 a0 e3` at file 0x3f6f8, the `mov r0,#1` before
+the single BL to `set_bootmode`) **and** the v3 hash-segment LOAD hash at file
+0x1088 recomputed to the patched LOAD SHA-256 (verified consistent:
+`dba213e5...`). Flashed to `aboot` from the primary fastboot, then
+`fastboot reboot-bootloader`.
+
+Result: no USB for 120 s and the white LED blinked **3 times** again — the same
+as the AAO LK test. The XBL SHA auth failure code (0x72, four one-bits) would
+give 4 blinks, so either the blink-count reading is unreliable or the LK ran
+and failed later.
+
+Key trigger finding: a bootloader reboot requested **from the LK**
+(`fastboot reboot-bootloader` -> `reboot_device(0x77665500)` -> PMIC scratch
+0x88e bit 0x10) does not reliably re-enter fastboot, while the earlier logged
+successful fastboot entry (`reboot_mode=0x77665500` -> `Saved-Hard_reboot
+mode:0x10` -> BCB `bootonce-bootloader` -> `fastboot_init`) came from an
+**Android-initiated** reboot (`adb reboot bootloader`), which writes the IMEM
+reboot reason / BCB that the LK parses. The XBL's `cable_dload_check`/pwr_mode
+handling plausibly clears the PMIC scratch channel.
+
+## Planned next test (after recovery)
+
+1. Restore stock ABT975 aboot (backup chain, proven).
+2. Boot Android, win a GhostLock window, `dd` the **patched ABT975**
+   (`/tmp/abt975_aboot_factory.mbn`) over `/dev/block/bootdevice/by-name/aboot`.
+3. From Android issue `adb reboot bootloader` (reliable IMEM reason/BCB).
+4. The XBL loads the patched native LK; it should enter fastboot via the
+   Android trigger. Then `fastboot oem set-product-mode` executes the patched
+   handler with the native 2019 environment (the H10 0x203 write path already
+   proven valid there) -> `set_bootmode(0,0)` -> RPMB 2012 FACTORY_MODE.
+
+This avoids the 2017/2019 environment mismatch of the AAO route and the
+LK-initiated reboot channel that the XBL appears to clear.
