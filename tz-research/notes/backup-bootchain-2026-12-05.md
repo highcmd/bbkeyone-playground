@@ -1084,3 +1084,21 @@ survives rootd's reboots; if the batch succeeds, validate the HWI with
   the reliable way to read the inner-GPT HWI and write the insecure
   patch; the software MMC path needs a redesigned access method and
   carries crash risk.
+
+### Root cause of the "empty HWI" and batch failures: malformed CMD6
+
+The `swarg()` helper used by all of our MMC batches encoded the EXT_CSD
+index in the wrong bit field: `(179u<<8)` instead of `(179u<<16)`
+(JEDEC CMD6: access bits [31:26], index=0b11 [25:24], EXT_CSD index
+[23:16], value [15:8]). The card therefore **silently rejected every
+PARTITION_ACCESS switch** (the driver checks only host/data errors, not
+R1 status bits), and every batch actually read the **RPMB area**:
+- sector 0 and sector 8151 produced the identical content
+  (sha256 5ff528ed...: 99.8% zeros, one 0x01 at 0x1FD) — not the
+  physical HWI;
+- repeated bogus switches + RPMB reads explain the second-batch
+  EIO/hangs and the 16 KB/64 KB crashes.
+Fix: index field = 179<<16. The one-shot reader was rebuilt with the
+correct switch argument; the next window reads container sector 0, which
+should expose the inner GPT ("EFI PART" at offset 0x200) and the
+partition table (phyboot*/BBSS/bootselect/HWI) for the real HWI location.
