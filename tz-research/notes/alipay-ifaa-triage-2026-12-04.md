@@ -727,3 +727,48 @@ log      read hangs in _disp_log_stats (msleep_interruptible loop)
 Conclusion for the IFAA 0x800 fault: it remains a reproducible
 length-driven TA DoS with boundary characterisation; the fault-vs-guard
 nature stays unresolved (TEE memory/forensics unavailable from HLOS).
+
+## Update 2026-12-05: string table + dispatch corrections (static)
+
+Enumerated the IFAA string table (VA=file-0x3000, 0x14900..0x15c00):
+
+- Log/formats: "cmd=%x, in_len=%d, rsp=%x, out_len=%d" (0x14974),
+  "cmd = %d, cmdlen=%d, rsplen=%d" (0x1499c), "Not support cmd=%d",
+  "no ali payload len=%d" (0x14a37), "Too long data len=%d" (0x14d27),
+  "enter/exit IFAA_TaInvokeCmd" (0x14d4c/0x14d8c),
+  "Invalid command ID: %d", "out_len is too short: %d, actual ...".
+- Function names: IFAA_TaInvokeCmd 0x155bf, IFAA_GetFpLastIdentifiedResult
+  0x157d1, IFAA_TaAddEntry 0x157f0, IFAA_TaGetEntry 0x15800,
+  IFAA_Sha256 0x15833, IFAA_RsaSignDigest 0x1586b, IFAA_RsaVerifyDigest
+  0x158b1, IFAA_RsaKeyGenerate 0x158f9, IFAA_HmacSha1 0x15985,
+  IFAA_GetDeviceId 0x15a0c, IFAA_GetProtocolVersion 0x15a71,
+  IFAA_CheckCert 0x15aaa, IFAA_AuthenticatorVerifyDigest 0x15b06,
+  IFAA_WriteFile 0x15b8b. Plus biometric/QIS listener helpers
+  (bio_set_auth_result, bio_get_auth_result, bio_wait_for_hlos_event,
+  bio_serialize_hlos_event_data) and a TLV serializer with explicit
+  boundary errors ("TLV length points outsize of buffer boundaries").
+
+Dispatch corrections vs the earlier note:
+
+- Main dispatch (0x98c): cmd = u32 LE at req+0; cmd in 3..9 via tbb
+  [pc,r3] at 0xa0e (targets 0xa1a/0xa9a/0xad6/0xb0e/0xb8c/0xbae/0xbe2
+  for cmd 3..9); other values -> "Invalid command ID".
+- There is **no second tbb for sub-commands**. Each case reads the u32
+  at req+4 and compares it against 7, then either rejects or feeds the
+  sub-command to a handler:
+  - cmd3: sub>7 -> 0xbf6; sub<=7 logs "no ali payload len=%d" and
+    returns an error after zeroing rsp (the deep path at 0xbf6 parses
+    length fields and calls 0x722c). So cmd3 requires the payload-length
+    field; a bare {cmd=3,sub} request is expected to fail cleanly.
+  - cmd5: sub>7 -> 0xc52; else log and 0xc78 (sub passed to handler).
+  - cmd6: checks a global/flag byte and sub>7 -> 0xc6e; else 0xb58
+    calls 0x1400 first (init-key style), then returns "init key ret".
+  - cmd7: 0x368 check then handler; cmd8: 0x197c lookup; cmd9: sets a
+    global (secure_state) and returns.
+- The first-contact results (cmd3/sub0, cmd5/sub0, cmd9/sub0 all rc=0
+  with zero response) are consistent with the length-gated paths above.
+
+Next static work if resumed: resolve 0x722c (length/offset parser behind
+cmd3 deep path) and the CheckCert/VerifyDigest/HmacSha1 parsers, mapping
+each length/offset field; then a root-window dynamic pass with a liveness
+oracle (GetProtocolVersion/GetDeviceId).
