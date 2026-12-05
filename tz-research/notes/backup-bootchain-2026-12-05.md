@@ -1384,3 +1384,17 @@ Note: PARTITION_ACCESS=3 at open means the card was left in boot1 access
 mode (the restore never succeeds); the kernel's user-partition I/O during
 that time is a corruption risk for the backup bootchain - keep windows
 short.
+
+### 2026-12-05 18:20 — card left in a non-user PARTITION_ACCESS state
+
+After the mmc_fast run whose restore CMD6 failed twice (-110), the phone
+still answers `adb shell echo` but every command that touches the user
+filesystem (redirects, push, cat >) hangs: the eMMC is still in the
+non-user access mode (EXT_CSD[179]&7 == 3) and user-FS I/O goes to the
+wrong area until the card is re-initialised. Any further /data writes in
+this state risk corrupting the boot LUN. Recovery: a physical power-off
+(the eMMC resets PARTITION_ACCESS at power-up). Do NOT issue more
+filesystem writes before that. Next reader iteration must (a) verify
+EXT_CSD[179]&7 == 0 (user) BEFORE switching, (b) switch to boot1, read
+ONE 4 KiB chunk, switch back immediately, and (c) verify access == 0
+before the next chunk - abort the run if the restore does not verify.
