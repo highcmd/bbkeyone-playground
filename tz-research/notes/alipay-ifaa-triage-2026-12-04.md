@@ -772,3 +772,39 @@ Next static work if resumed: resolve 0x722c (length/offset parser behind
 cmd3 deep path) and the CheckCert/VerifyDigest/HmacSha1 parsers, mapping
 each length/offset field; then a root-window dynamic pass with a liveness
 oracle (GetProtocolVersion/GetDeviceId).
+
+## Update 2026-12-05 (2): cmd3 deep parser 0x722c — length schema
+
+Structure of 0x722c (Thumb; args: r0=buf, r1=len, r2=out?, r3=?):
+
+- Validates buf/len/out pointers (0x7254..0x7268); logs and fails with an
+  error string on NULL.
+- Optional-field pass (0x726c..0x72aa): reads a u32 at buf+4 with helper
+  0x950c (LE u32), computes `need = val + 4`; if `need <= len` it sets
+  `r8 = val + 8`, `len -= need`, `ptr = buf + r8`; reads a second u32,
+  `sl2 = val2 + 4`; if `len >= sl2` advances again. Note: `len` is only
+  decremented in the `hs` branch, so a too-short buffer falls through to
+  the length read with the pointer from the previous successful field —
+  candidate audit point for offset/len confusion.
+- Payload length read at the resulting pointer (0x72ae), logged as
+  "align4 len =%d, tlen=%d"; data pointer = ptr+4.
+- Length dispatch, in order:
+    > 0xff -> 0x7396
+    > 0x7f -> 0x7474
+    > 0x3f -> 0x74b4
+    > 0x0f -> 0x74f2
+    else tbh [pc,r3,lsl#1] at 0x7312 (r3 = len-1, must be <= 7), table
+    at 0x7316 (halfwords, target = 0x7314 + 2*entry):
+      len=1 -> 0x7324
+      len=2 -> 0x740a
+      len=3,5,6,7 -> 0x755a (shared)
+      len=4 -> 0x7634
+      len=8 -> 0x7696
+- Each class path then calls 0x9598 (payload parse/crypto helper) and
+  logs via 0x1ea0 with the (file,line) format; errors return via the
+  "align4 len"/"Too long data len" messages.
+
+Next audit targets: 0x7324 (len 1 path), 0x740a, 0x7634, 0x7696, and the
+shared 0x755a; check whether the length classes validate the *remaining*
+length before 0x9598 copies/uses the payload (the pre-pass already hints
+at offset arithmetic worth fuzzing with a root-window oracle).

@@ -410,3 +410,8 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   helpers + TLV serializer). Corrected dispatch: main cmd 3..9 tbb at
   0xa0e; there is no sub-command tbb — each case length-gates the u32 at
   req+4 (cmd3 sub>7 -> 0xbf6 deep parser 0x722c; bare cmd3 fails cleanly).
+- IFAA cmd3 deep parser 0x722c mapped: optional u32 offset fields at +4,
+  payload length classes (>0xff/>0x7f/>0x3f/>0xf, exact 1..8 via tbh at
+  0x7312/table 0x7316 -> 0x7324/0x740a/0x755a/0x7634/0x7696); candidate
+  offset/len confusion in the optional-field pre-pass (len not decremented
+  when the second field is too short). Next: audit the class handlers.
