@@ -164,3 +164,25 @@ to infer the format, or a TEE runtime image would need to be obtained.
 
 Next: pivot from static schema recovery to the IFAA dynamic oracle
 (cmd8/cmd5 liveness) with structured TLV guesses, or another thread.
+
+## Update 2026-12-05: entry/init confirmed, callback/descriptor anchored
+
+Disassembled mdtp.b02 as AArch64 (llvm-objcopy rename .data->.text, then
+llvm-objdump):
+
+- Entry VA 0: `cmp x0,#2; cmp x1,#1; bl 0x130000; bl 0x690` (QSEE start).
+- 0x84: pool-base getter (`adrp 0x130000; add #0xcf8` = 0x130CF8), as noted.
+- 0x690 (init) fills the app descriptor at **0x14DA30**: stores the callback
+  `0x740` at +0x8, runtime values at +0x10/+0x18/+0x20/+0x28/+0x30/+0x38/
+  +0x40/+0x48/+0x50/+0x58/+0x60/+0x68, then returns. The descriptor and the
+  callback are exactly the objects in the earlier triage note.
+- Callback 0x740: checks `w1` against a small range (w1+0xFFFF0002 vs 2),
+  requires the type word `w3 == 0x1101`, and `[x19+8] == 8` before parsing the
+  request buffer; the body reads bytes at x19+0x10/x11/x12/x14 and packs them
+  (`bfi`). This is the 0x1101 request parser identified earlier.
+
+So the framework/dispatch layout is now fully anchored; remaining work is the
+semantic audit of the 0x1101 parser and the type registry (0xECC/table
+0x1030) against crafted request buffers. Note that this TA is unrelated to
+the boot-time `bbss_insecure` BSI tag; the EDL/Pico HWI route remains the
+primary unlock path.
