@@ -450,3 +450,13 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   backup chain) is required. Loops are stopped. Host xHCI controller
   0000:67:00.4 wedges on repeated re-enumeration - watchdog script was
   used; the adbd-offline state is distinct and needs the phone reboot.
+- Update (14:00-14:20): the real HWI@8151 read with the corrected
+  switch returned the SAME 4 KiB as the old RPMB garbage (sha 5ff528ed,
+  99.8% zeros + 0x01 at 0x1FD) -> the "hwi" partition is empty on this
+  unit. The HWI/BSI text is therefore expected in the `bbss` partition
+  (LBA 34-206, 86 KiB). Built `mmc_multi_s` (single-command reads, 8x4 KiB
+  per window, target from target_sector=34); watcher verifies 32 KiB.
+  GhostLock hit rate has dropped (few windows in the last two series);
+  the helper logs show it never got past open in the missed cycles. A
+  clean power-cycle of the phone may restore exploit reliability.
+  Pico/EDL remains the robust finish.
