@@ -361,3 +361,49 @@ Conclusions:
 Remaining avenues: pre-auth LK code-exec in the always-reachable 2017
 backup chain (then call `set_bootmode(0,0)` / patch the verifier), a TEE
 code-exec, or a vendor-signed artifact (unlock token) which is unavailable.
+
+## Insecure-mode bypass of HLOS verification (2026-12-05) — the EDL lever
+
+Static proof from the 2017 LK (symbols) and the ABT975 XBL:
+
+- `verify_hlos_image` (2017 0x8f6538bc) starts with `bbry_is_secure`; when the
+  device is insecure it logs **"Ignoring auth failure on insecure device"**
+  (VA 0x8f6e0c54) and returns success, **skipping the boot/recovery image
+  signature check**. A second bypass string exists:
+  "Debug token hlos_unsigned is active. Skipping image verification failure."
+  (the `hlos_unsigned.tkn` is currently "disabled").
+- `bbry_is_secure` (0x8f654bc4) returns 1 only when the global at
+  `0x8f79402c?/0x8f794024` (base 0x8f79400c + 0x18) is 0; 1 => insecure.
+- `bbry_target_hwi_init` (0x8f654438) reads the BSI key **`bbss_insecure`**
+  (string 0x8f6dae5c) and compares its value with **"true"**
+  (0x8f6df4f4); on a match it sets the insecure global to 1
+  (0x8f6544a8-0x8f6544b0).
+- The ABT975 XBL has the same check: at 0x8020518 it reads the BSI key
+  `bbss_insecure`, compares it with "true" (strcmp at 0x8020528), logs
+  "bbry_is_insecure: TRUE" (0x8020558) and sets its insecure flag.
+- The BSI is built from the **HWI** text (4 KiB at eMMC physical partition 1,
+  sector 8151, after BackupBC): keys include `product`, `variant`,
+  `pcb_rev`, `pop_rev`, `bsis_type` (`bsis_disabled`/`bsis_gv`/`bsis_lite`/
+  `bsis_pka`), `pcb_name`, `pop_name`, `chksum` and more. The HWI integrity
+  is an **FNV-1a** checksum (seed 0x811c9dc5; parser 0x8f63a520, compare at
+  0x8f63a91c, error strings "chksum in HWI (0x%x) does not match calculated
+  value (0x%x)", "Data after chksum") — a recomputable checksum, not a
+  signature.
+
+Consequence: if the HWI (or the BBSS-derived BSI) can be made to expose
+`bbss_insecure=true` (e.g. by adding the key or setting `bsis_type=
+bsis_disabled` and fixing the chksum), both the XBL and the LK go insecure,
+`verify_hlos_image` skips the signature check, and an unsigned TWRP /
+LineageOS boot image would boot.
+
+The HWI lives in the eMMC boot LUN, which Android does not expose
+(`/dev/block/mmcblk0boot*` absent) and the LK refuses to rewrite
+(`bbss_wp_type=permanent`). The only access path is **EDL (9008)** with
+`qdl` + the official ABT975 firehose programmer; `qdl` supports reading
+physical partition 1 (FIREHOSE READ). XMLs prepared in `tools/edl_recovery/`
+(`read_backupbc_hwi.xml`, `write_hwi.xml`).
+
+Next: EDL entry via the USB D+ -> GND cable (`cable_dload_check`), dump
+`hwi_read.bin`, identify the exact key set and FNV coverage, craft
+`hwi_new.bin` with `bbss_insecure=true` (or `bsis_type=bsis_disabled`) and a
+recomputed chksum, write it back, then flash/boot TWRP.
