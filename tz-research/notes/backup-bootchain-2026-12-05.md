@@ -554,3 +554,51 @@ NOT the unlock flag and does not affect HLOS verification. The writer is
 Conclusion: the BCB store is not an unlock path. The insecure-mode lever
 (BSI `bbss_insecure`) and/or the AuthBoot token verification remain the
 targets; the EDL/Pico HWI edit is still the plan.
+
+## Write-protection semantics in the ABT975 LK (2026-12-05, static)
+
+Disassembly of `autoloader_abt975/.../emmc_appsboot.mbn` (LOAD file 0xa000 ->
+VA 0x8f600000; note: ABT975 LK has five phdrs and LOAD at 0xa000, unlike the
+2017 AAO LK at 0x8000 — do not reuse lkdis.py's offset for ABT975):
+
+- `bbry_target_hwi_init` body at 0x8f657080 reads BSI keys via
+  `get_bsi` (0x8f63cfb4) and:
+  - `bbss_insecure`: strcmp with `"true"` (0x8f6e2884). Match sets
+    insecure=1 at [0x8f798f9c+0x18] (=0x8f798fb4). Missing key -> calls
+    `bsi_update("bbss_insecure","false",6)` (0x8f63d000); on failure logs
+    "Unable to update bsi bbss_insecure" (0x8f6e4510).
+  - `bbss_wp_type` (0x8f6de084): `"permanent"` -> mode 0 at
+    [0x8f798f9c+0x1c], `"power-on"` -> 1, `"none"` (0x8f6d0e84) -> 2;
+    anything else logs "unknown BBSS WP type from BSI (%s)" (0x8f6e4540).
+- `write_phyboot` (0x8f636208) refuses the bootchain update **purely on the
+  HWI string**: get_bsi("bbss_wp_type"); if strcmp(value,"permanent")==0 it
+  logs "Can't update perm WP device!" (0x8f6deb94) and fails. There is no
+  hardware query in this path.
+- `bsi_update` (0x8f63d000) is a tail call through the function pointer at
+  0x8f7cbd94 (0x8f673bc8), i.e. BSI tags can be *written* by the LK (the
+  boot flow itself writes `bbss_insecure=false` when the tag is absent). The
+  BSI store is therefore not read-only; `validate_bsis_seed` exists next to
+  the HWI helpers.
+- HWI parser is at 0x8f63d054 (not the 2017 0x8f63a520); the FNV-1a seed
+  0x811c9dc5 is materialised at 0x8f63d0b4, confirming the checksum scheme
+  in the ABT975 build too. Partition names used by the HWI/phyboot code:
+  `phyboot0`, `phyboot0hwi`, `phyboothwi`, `phyboot1`, `phyboot1hwi`;
+  errors `HWI partition not found` (0x8f6deb38), `Invalid HWI Image`.
+- LK also has a user-area write-protect applier: "Write protect group %d
+  (%d partitions) : 0x%llx - 0x%llx" / "FAILED to apply write protect ..."
+  (0x8f6e48b4/0x8f6e48f0) calling the mmc primitive at 0x8f610114 with LBA
+  ranges. That protects GPT partition groups, not the boot LUN.
+
+Open risk for the EDL plan: the HWI/BackupBC live on eMMC LUN 1 (boot
+partition, 8150+8 sectors = the whole ~4 MiB boot LUN). `bbss_wp_type=
+permanent` is *declared text* in the HWI, but if the factory also set the
+eMMC `B_PERM_WP_EN` bit, writes to sector 8151 will fail inside the eMMC
+controller regardless of EDL (the official signed programmer cannot override
+permanent boot-area WP). The LK's own refusal is software-only.
+
+Test to run in the first EDL session (needs the Pico trigger): after the
+HWI read, write back the **identical 4096 bytes** (`write_hwi.xml` with the
+read dump as `hwi_new.bin`). If the firehose ack is OK, boot-LUN writes are
+possible and the insecure edit can proceed; if it errors on the write, the
+boot LUN is permanently protected and the HWI edit is dead — fall back to
+the BSI-store path (LK `bsi_update` / BSI seed) or another lever.
