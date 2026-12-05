@@ -1068,3 +1068,19 @@ survives rootd's reboots; if the batch succeeds, validate the HWI with
   /data/local/tmp/lun1_done; a host watcher pulls and verifies the size.
   Once the inner GPT is parsed, the HWI partition and its exact sector are
   identified for the insecure patch (same atomic batch, CMD25).
+
+### Further results: large transfers crash, 4 KB multi-batch unstable
+
+- 8-block/4 KB RPMB batches are the only stable size: a single 4 KB read
+  succeeded (HWI@8151, empty), and the device stayed up across windows.
+- **16 KB and 64 KB batches reliably take the device offline right after
+  stage 2** (kernel crash in the MMC/ioctl path); do not use them.
+- Multi-batch 4 KB reads fail on the second batch (EIO with RPMB-restore,
+  hang with user-restore). The transition between partitions across
+  ioctl calls is the blocker; the batch-pause idea did not help. A
+  single-command (`MMC_IOC_CMD`, no RPMB status poll) design was designed
+  but not yet tested before the loop was stopped for device stability.
+- Current robust conclusion: EDL (D+ cable with timed release / Pico) is
+  the reliable way to read the inner-GPT HWI and write the insecure
+  patch; the software MMC path needs a redesigned access method and
+  carries crash risk.
