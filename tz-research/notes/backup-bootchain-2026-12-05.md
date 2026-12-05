@@ -1421,3 +1421,13 @@ device, standard mmc_blk_ioctl used by mmc-utils): CMD8 -> CMD6 boot1
 (R1B) -> CMD18 chunks -> CMD6 user(0). mmc_fast.c was switched to
 mmcblk0 (built 18:14/19:14) but the window rebooted before the push; push
 it first thing next window and run it from the root shell.
+
+### 2026-12-05 19:24 — mmcblk0 path WORKS (CMD6 boot1 rc=0, access=1)
+
+First run of mmc_fast through /dev/block/mmcblk0: cfg=0x08 (user),
+`CMD6 boot1 R1B rc=0`, `access now=1`, `CMD18 gpt rc=...` (capture cut
+by the usual post-ROOT reboot). The boot-LUN switch and read path is
+therefore correct on mmcblk0; the rpmb node was the blocker all along.
+Next: after adb returns, list /data/local/tmp/b*.bin and gpt_check.bin
+(chunks persist across the reboot), then patch bbss_insecure=true with
+hwi_tool and write with the CMD25 variant (same mmcblk0 fd/sequence).
