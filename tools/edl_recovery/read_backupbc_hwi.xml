@@ -1,0 +1,6 @@
+<?xml version="1.0" ?>
+<data>
+  <!-- Read the backup bootchain container (BackupBC) and HWI from eMMC physical partition 1. -->
+  <read SECTOR_SIZE_IN_BYTES="512" physical_partition_number="1" start_sector="0" num_partition_sectors="8150" filename="backupbc_read.bin"/>
+  <read SECTOR_SIZE_IN_BYTES="512" physical_partition_number="1" start_sector="8151" num_partition_sectors="8" filename="hwi_read.bin"/>
+</data>

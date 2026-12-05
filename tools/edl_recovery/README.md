@@ -31,3 +31,30 @@ qdl --debug --storage emmc \
   in `AAO.zip` at `AAO/target/product/bbry_qc8953/qcbc/fh/`.
 - `rawprogram_aboot.xml` uses the GPT entry from the package:
   aboot start_sector=10784, 5120 sectors, 512 B sectors.
+
+## Reading the backup BC + HWI (physical partition 1)
+
+```
+qdl --debug --storage emmc \
+    autoloader_abt975/target/product/bbry_qc8953/qcbc/fh/prog_emmc_firehose_8953_ddr.mbn \
+    tools/edl_recovery/read_backupbc_hwi.xml
+```
+
+Pass `--include tools/edl_recovery` if qdl resolves filenames relative to an include path.
+
+## Writing the HWI
+
+`write_hwi.xml` programs 8 sectors (4096 B) at physical partition 1, sector
+8151. The HWI text integrity is an FNV-1a (offset basis 0x811c9dc5) `chksum`
+key parsed by the LK/XBL `hwi_parse`; any edit must update that value.
+
+## Why: the insecure bypass
+
+`verify_hlos_image` starts with `bbry_is_secure`; when the device is insecure
+it logs `Ignoring auth failure on insecure device` and returns success,
+skipping the full boot/recovery image signature check. The secure/insecure
+state is derived from the boot secure info built from the HWI (keys
+`bsis_type` = bsis_disabled/bsis_gv/bsis_lite/bsis_pka, `chksum`, plus
+`bbss_*` counters). If `bsis_type` can be set to `bsis_disabled` (or the
+BBSS counters changed) with a valid checksum, the LK should skip verification
+and boot an unsigned TWRP/LineageOS image.

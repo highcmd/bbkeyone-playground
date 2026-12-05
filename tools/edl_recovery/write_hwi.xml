@@ -1,0 +1,6 @@
+<?xml version="1.0" ?>
+<data>
+  <!-- Write the edited HWI text (8 sectors, 4 KiB) back to eMMC physical partition 1.
+       hwi_new.bin must be exactly 4096 bytes with a recomputed FNV-1a chksum. -->
+  <program SECTOR_SIZE_IN_BYTES="512" physical_partition_number="1" start_sector="8151" num_partition_sectors="8" filename="hwi_new.bin" sparse="false" partofsingleimage="false" readbackverify="false"/>
+</data>
