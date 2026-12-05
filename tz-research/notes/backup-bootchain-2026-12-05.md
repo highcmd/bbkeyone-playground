@@ -1272,6 +1272,29 @@ every byte of the *value*, with no separator and no EOL, seed
 `chksum` line itself is skipped before hashing (the "Found chksum"
 branch). Text is NUL-terminated and must not exceed 0x1000 bytes.
 
+The parser's special-key table is at 0x8f6e20cc: `product`, `variant`,
+`pcb_rev`, `pop_rev`, `bsis_type` (last field of each 8-byte entry is a
+numeric-conversion flag 0/0/1/1/0). `bsis_type` values are validated
+against `bsis_disabled`/`bsis_lite`/`bsis_pka`/`bsis_gv` (0x8f6e22f4/2304/
+2310/231c), but **`bsis_type` is not consulted for the insecure state**:
+`bbry_target_hwi_init` (0x8f657080) looks up only `bbss_insecure`
+(0x8f6de064) and compares it with `"true"` (0x8f6e2884); on a match it
+writes 1 to 0x8f798fb4 (the global read by `is_secure`/`verify_hlos_image`).
+`bbss_wp_type` (0x8f6de084) is mapped to 0/1/2 (compared with 0x8f6dede8,
+0x8f6e4534, 0x8f6d0e84). So the only LK-side lever in the BSI is
+`bbss_insecure=true`; setting `bsis_type=bsis_disabled` does not help.
+
+## Correction: the "empty hwi@8151" read predates the CMD6 fix (2026-12-05)
+
+`hwi_read.bin` (pulled 12:25) was produced with the **bad** CMD6 argument
+(index 179 at bits 8) - the fix landed only at 13:22-13:38. That read
+therefore read the USER LUN at sector 8151 (empty user data), not boot1.
+The conclusion "hwi@8151 is empty on this unit" is invalid: the real HWI
+text at boot1 sector 8151 has not been read yet with a correct switch.
+`mmc_seq` now reads both ranges in one window: `target_sector=34`,
+`target_chunks=22` (`bbss`), plus `target_sector2=8151`,
+`target_chunks2=1` (the 4 KiB `hwi` partition).
+
 ## Capable-only window is not enough for block access (2026-12-05)
 
 Cycle 3 won stage2 (`ghostlock-rootsh2`) on a boot where stage1 had been
