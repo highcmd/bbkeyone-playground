@@ -1349,3 +1349,38 @@ is independent of the emptied `capable` hook). PathTrust also blocks
 /data/local/tmp/ghostlock-selinux: Operation not permitted"), so stage 1
 cannot be run afterwards. A usable window needs **stage 1 (permissive) and
 stage 2 (capable) on the same boot**.
+
+## KGSL root window + boot-LUN read attempts (2026-12-05, night)
+
+The KGSL scanner (`tools/kgsl_auto.sh`) works once the memory gate runs
+before each scan: without `wait_mem.sh 45000 100` every try dies at
+"orphan not E page0 (pre-free)" / "early death", with the gate the scan
+completes and ROOT lands (~1 in 2 tries). On success the console shows:
+
+```
+[X] selinux_enforcing now=0 (permissive)
+[P] pathtrust_enforce now=0 (root exec from /data)
+[S] root shell 127.0.0.1:4444
+```
+
+`adb forward tcp:4444 tcp:4444` + `tools/kone.py --port 4444` gives a
+uid=0 shell (gid 2000) with permissive + PathTrust off. Physical windows
+where the cred was found: 0x7ec60000 (bbss run) and 0x81e9de00 (later
+boot); the scanner is resumed near those windows via /tmp/rootscan_state.
+The window lives only ~1-2 min (the phone reboots), so the post-ROOT
+action is automated (`post_root.sh`: forward, single reader, pull).
+
+Boot-LUN read result with `mmc_fast` (single CMD6, then CMD18s):
+`cfg=0x0B` (PARTITION_ACCESS=3 already), the FIRST `CMD18` (LUN1
+sector 0) returns rc=0, every following `CMD18` returns **-110
+(ETIMEDOUT) immediately**, and the restore CMD6 also fails, leaving
+access=3. So exactly one read per window/boot succeeds - likely a driver
+state issue with the rpmb char device after the first request. Next
+iteration: per-chunk reopen/retry plus POST /sys/block/<dev>/device/reset
+or an mmc re-init between reads; also pull `gpt_check.bin` from the first
+successful read to verify it really is the LUN1 container GPT.
+
+Note: PARTITION_ACCESS=3 at open means the card was left in boot1 access
+mode (the restore never succeeds); the kernel's user-partition I/O during
+that time is a corruption risk for the backup bootchain - keep windows
+short.
