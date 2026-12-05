@@ -1295,6 +1295,48 @@ text at boot1 sector 8151 has not been read yet with a correct switch.
 `target_chunks=22` (`bbss`), plus `target_sector2=8151`,
 `target_chunks2=1` (the 4 KiB `hwi` partition).
 
+## blog dump from a live window + the real D+ ordering (2026-12-05)
+
+With a working stage1+stage2 window (permissive + capable, `dd` is a
+trusted /system binary, so PathTrust does not block it even though exec
+from /data is blocked) the `blog` partition was dumped (1 MiB,
+`/data/local/tmp/blog.bin`, pulled to the job tmp and analysed).
+
+Newest XBL records (all `normal reboot`):
+
+```
+A: USB D+ check, Start 950645
+   USB D+ check, End   952505          <- no usb:: line at all
+B: USB D+ check, Start 920970
+   usb:: sdp           922854
+   USB D+ check, End   922893          <- sdp latched, no force_eDL
+C: USB D+ check, Start
+   USB D+ check, End                   <- no usb:: line
+```
+
+`usb:force_eDL` occurs exactly once in the whole ring (offset 0xFA01, the
+old blog4 boot). Interpretation: the BC1.2/PMIC port type (`usb:: sdp`)
+is latched during the check, and a D+ hard short **present before VBUS**
+prevents the SDP classification (records A/C: short applied before
+power-on -> no sdp -> no EDL). The blog4 boot had `sdp` at +1.9 ms and
+`force_eDL` at +65 ms, so the short must be applied **after** the SDP
+latch and still be low at the +65 ms decision - i.e. the D+ short has to
+start a few ms into `USB D+ check` (the phone's own D+ rise) and last
+~100 ms, not from power-on.
+
+Manual sequence that matches this: power the phone with the cable but
+**no short** (let BC1.2 see SDP), then apply the short ~1.0-1.4 s after
+power-on and hold it for ~150 ms (through the 1.53 s decision), release,
+then re-cycle VBUS. The Pico's rise-anchored trigger is the right shape
+(release after ~100-150 ms, not 300 ms) but its GP2 tap must be moved to
+the wires the owner shorts by hand - the current tap has no electrical
+effect.
+
+Non-boot-LUN partitions were checked for the HWI/BSI text with this
+window (`dd` + grep): `devinfo` (1 MiB), `config` (32 KiB) and `perm`
+(256 KiB) contain no `bbss_insecure`/`bsis_type`/`hwi` strings, so the
+text really only lives in the boot LUN (`hwi` at 8151 / `bbss`).
+
 ## Capable-only window is not enough for block access (2026-12-05)
 
 Cycle 3 won stage2 (`ghostlock-rootsh2`) on a boot where stage1 had been
