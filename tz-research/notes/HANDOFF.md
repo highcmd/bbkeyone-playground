@@ -358,3 +358,13 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   the `chksum` line is not fully decoded. Mandatory EDL safeguard: after
   the HWI read run `tools/hwi_tool.py check hwi_read.bin`; if the factory
   chksum does not match our convention, stop and re-derive before writing.
+- ARCHITECTURE CORRECTION (2026-12-05, from ordered bbsslog_fi): the PBL
+  loads the AAK171 stage from eMMC boot LUN 1 first; it prints
+  "MMC init / Boot partition: 1", reads the HWI text keys
+  (product/variant/pcb/bsis_type/pcb_name/pop_name), then logs
+  "Loading PRIMARY SBL" and authenticates ABT975 (sig ec_agent
+  20190328.100103 APBC). The primary XBL receives BSI via SMEM.
+  => the physical HWI text at LUN1 sector 8151 is the runtime source for
+  the whole chain; the EDL target is confirmed. "Loading PRIMARY SBL" and
+  "Backup boot key combo" strings live in the AAK171 stage inside boot
+  LUN 1 (absent from ABT975 sbl1_signed.mbn).
