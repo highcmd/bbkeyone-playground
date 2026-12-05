@@ -160,3 +160,12 @@ not the insecure flag. Still verify on the read that the text contains
 convention (key+value concatenation, seed 0x811c9dc5, prime 0x01000193)
 against the real factory file. If it reports a mismatch, do NOT patch or
 write: re-derive the exact coverage/algorithm from the dump first.
+
+**Auto-detekcja konwencji FNV w `hwi_tool.py`.** `check` liczy FNV-1a w
+kilku wariantach pokrycia (key+value, key=value, cała linia z LF/CRLF,
+sama wartość) i pokazuje, który pasuje do zapisanego `chksum`. `set`
+automatycznie wykrywa zwycięski wariant z pliku wejściowego, zachowuje
+końce linii i format `chksum`; jeśli żaden wariant nie pasuje, odmawia
+zapisu (chyba że podano `--force`, czego nie robić bez analizy). Wstawianie
+nowych kluczy nie jest wspierane — jeśli `bbss_insecure` nie istnieje w
+pliku, najpierw przeanalizować dump (m.in. „Data after chksum" w LK).
