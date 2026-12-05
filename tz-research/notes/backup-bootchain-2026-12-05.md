@@ -160,3 +160,38 @@ plus `HWI`, 8 sectors) and the LK's `write_phyboot` refuses updates when
 - EDL: the official ABT975 firehose programmer is in the package; entry
   method still unproven (`cable_dload_check` = USB D+ to GND at boot).
 
+
+## Recovery VERIFIED (2026-12-05)
+
+With the patched hashless AAO LK in the primary `aboot` partition (the XBL
+refusing to boot it: 3-blink white LED, no USB), the owner power-cycled and
+held POWER+VOLUME_UP. The device enumerated as **0fca:8040 fastboot in the
+backup bootchain** (`fastboot continue` -> "continue not supported in backup
+bootchain"), i.e. the 2019 XBL reads the key combo **before** handing over to
+the (invalid) primary ABL. The stock ABT975 aboot was then flashed back from
+the backup chain:
+
+```
+fastboot flash aboot autoloader_abt975/.../emmc_appsboot.mbn   OKAY
+```
+
+After `fastboot reboot` the primary chain came back: Android `ABT975`,
+`sys.boot_completed=1`. Two important facts:
+
+- The backup-chain recovery works even with a **bad primary ABL** (the combo
+  is handled pre-ABL by the XBL).
+- The primary `aboot` partition is writable from the backup chain (the
+  `bbss_wp_type=permanent` property does not block GPT-partition writes; it
+  concerns the boot LUN / BBSS storage).
+
+## Forensics in progress
+
+GhostLock root dump (`boot0`, `boot1`, `devinfo`, `sbl1`, `tz`, `aboot`,
+`blog`, `rcause`, `fsg`, `nvuser`, `/proc/cmdline`) is running to:
+1. read the 2019 XBL's saved boot log (`blog`/`rcause`) from the failed boot
+   to distinguish "XBL auth rejection" from "AAO LK crash";
+2. extract the backup bootchain container (`BackupBC` in eMMC physical
+   partition 1) and check whether the AAK171 LK is hashless (so a patched
+   backup LK could run under the 2017 backup XBL) and whether the container
+   carries external hashes;
+3. confirm the primary XBL version (sbl1 dump vs the ABT975 sbl1_signed.mbn).
