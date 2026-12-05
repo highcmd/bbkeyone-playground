@@ -368,3 +368,9 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   the whole chain; the EDL target is confirmed. "Loading PRIMARY SBL" and
   "Backup boot key combo" strings live in the AAK171 stage inside boot
   LUN 1 (absent from ABT975 sbl1_signed.mbn).
+- Tooling hardened for the EDL session: `tools/hwi_tool.py check` now
+  auto-detects the FNV-1a byte coverage (kv / kv_eq / line±LF/CRLF /
+  value) against the stored chksum; `set` reuses the detected convention,
+  preserves line endings and chksum formatting, and refuses to write when
+  no known convention matches (override only with --force after analysis).
+  Tested round-trip on all conventions plus refusal on a bad chksum.
