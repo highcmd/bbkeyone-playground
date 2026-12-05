@@ -353,3 +353,8 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   counters/anti-rollback/update bookkeeping, not the insecure source.
   HWI-edit path validated end-to-end (still verify the key exists in the
   read dump before writing).
+- Refinement: the XBL FNV-1a (0x8033dc4) feeds a BSI K/V hash-table API
+  (context magic 0xc001100c, insert 0x8032f60); whether the XBL enforces
+  the `chksum` line is not fully decoded. Mandatory EDL safeguard: after
+  the HWI read run `tools/hwi_tool.py check hwi_read.bin`; if the factory
+  chksum does not match our convention, stop and re-derive before writing.
