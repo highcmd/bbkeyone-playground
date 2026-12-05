@@ -145,3 +145,12 @@ do not write it blindly: run `bootlun_find_hwi.py`, extract the inner
 partitions, and analyse the BBSS record first (the effective insecure flag
 may live there). Only the "HWI text contains bbss_insecure=false" case has
 a confirmed patch path.
+
+**Updated (2026-12-05):** the HWI text is confirmed as the single
+`bbss_insecure` source for both boot stages — the 2019 XBL parses it with
+the same FNV-1a (Thumb code at 0x8033dc4, seed 0x811c9dc5, prime
+0x01000193) and passes the resulting BSI blob to the LK through
+SMEM_ID_VENDOR1 (item 0x87); the LK's `bbry_target_hwi_init` (0x8f657058)
+then reads it. The BBSS inner-GPT partition is for counters/anti-rollback,
+not the insecure flag. Still verify on the read that the text contains
+`bbss_insecure=false` before patching (format/keys can differ per unit).

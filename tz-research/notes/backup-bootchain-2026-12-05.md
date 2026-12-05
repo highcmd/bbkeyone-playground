@@ -753,3 +753,37 @@ actually contains `bbss_insecure=false`**. If it does, the planned edit
 (add/replace with `bbss_insecure=true`, recompute FNV) is valid. If it does
 not, do not write the HWI: dump the inner GPT, locate the BBSS partition,
 and analyse its 0x19a8-byte record before deciding where to patch.
+
+## CORRECTION: the 2019 XBL parses the FNV-1a HWI text too (Thumb) and
+## feeds the LK via SMEM 0x87 (2026-12-05)
+
+The previous note said the XBL had no FNV-1a parser; that was wrong because
+the XBL's main code is **Thumb-2**, while the scans were run in ARM mode.
+Re-scanned in Thumb:
+
+- `0x8033dc4` is the XBL's FNV-1a line hasher: literal pool holds
+  **0x811c9dc5** (offset basis, literal at 0x8033eb0) and
+  **0x01000193** (prime, literal at 0x8033eb8). Loop:
+  `h = h * 0x01000193 ^ byte`; lines are capped at 0x7f/0x80 bytes and a
+  line starting with '/' (0x2f) takes a special path. This is the same
+  checksum family as the LK's `hwi_parse` (0x8f63d054, ARM, seed at
+  0x8f63d0b4).
+- The XBL insecure check (Thumb) is `0x8020518`: `get_bsi("bbss_insecure")`
+  -> `0x80270f0` (thunk over the BSI table at global 0x805b84c) -> strcmp
+  with "true" -> log "bbry_is_insecure: TRUE" and set the XBL insecure
+  byte.
+- The LK's `bbry_target_hwi_init` = **0x8f657058**: first it calls
+  `smem_get` id **0x87** (`bl 0x8f6048b8`) with the output at sp+8; on
+  failure it logs "ERROR: Failed to read SMEM_ID_VENDOR1" (0x8f6e44d0). On
+  success it parses the SMEM BSI blob via 0x8f63cf68 and then reads the BSI
+  keys (`bbss_insecure`, `bbss_wp_type`, ...). The LK text parser
+  (`hwi_parse`) is used by the bootchain container install/update path
+  (0x8f635e94, called from 0x8f62f1ac), not by the normal boot read.
+
+So the data flow is: **HWI text -> XBL FNV-1a parser -> BSI blob -> SMEM
+item 0x87 -> LK bsi_init -> `bbss_insecure` -> insecure flag -> HLOS
+verify skip (and the XBL's own insecure flag).** Editing the HWI text with
+a recomputed FNV chksum therefore flips both stages consistently; the
+BBSS GPT partition is for counters/anti-rollback/update bookkeeping, not
+the source of `bbss_insecure`. The only remaining check at EDL time is to
+confirm the read HWI text literally contains `bbss_insecure=false`.
