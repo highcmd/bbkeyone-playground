@@ -287,3 +287,33 @@ or memory-safety surface exists in T1/T2.
    parsers) as the main remaining TEE surface.
 3. Residual LK command-dispatch/USB audit.
 Loop stays active; every iteration: notes + commit, no user prompts.
+
+## 2026-12-05 late session — TWRP/LineageOS pivot and EDL (insecure bypass)
+
+- Owner restated the goal: TWRP / LineageOS; stock Android need not boot.
+- AuthBoot verifies the **entire** boot/recovery image against the ECC-512
+  APBI/ADBI token. Four TWRP variants (recovery partition, boot partition,
+  stock-kernel+TWRP-second repack, second-only byte-preserving repack) were
+  all rejected (fastboot revert / AOSP error). Compiling TWRP for 8.1 does
+  not address the signature wall. Details in `backup-bootchain-2026-12-05.md`.
+- Real lever found: `verify_hlos_image` skips the image verification when
+  the device is insecure ("Ignoring auth failure on insecure device", VA
+  0x8f6e0c54). The insecure state is the BSI key **`bbss_insecure`**;
+  `bbry_target_hwi_init` (0x8f654438) and the ABT975 XBL (0x8020518) set the
+  insecure flag when its value is `"true"`. Currently `bbss_insecure=false`.
+- The BSI is built from the HWI text in eMMC physical partition 1 sector
+  8151 (4 KiB, after BackupBC); HWI integrity is an **FNV-1a** checksum over
+  the key+value strings (parser 0x8f63a520; tool `tools/hwi_tool.py`).
+- EDL entry: the owner's D+→GND cable does make the XBL take the dload path
+  (`usb:force_eDL` x5 in the blog, no LK log after), but the Sahara cannot
+  enumerate while the D+ short is held; the manual release window is ~60 ms.
+- Prepared: `qdl` + ABT975 firehose programmer + `tools/edl_recovery/` XMLs
+  (read BackupBC+HWI, write HWI), `tools/pico_edl/` (Pico self-timed D+
+  short anchored on the phone's PHY attach; auto `main.py` and serial
+  variants), `pyserial`/`mpremote` on the host.
+- Blocked on: connecting the Raspberry Pi Pico (MicroPython) with GP2 on the
+  phone-side D+ and GND common; then read the HWI via EDL, set
+  `bbss_insecure=true` (or `bsis_type=bsis_disabled`) + recomputed chksum,
+  write it back, and boot an unsigned TWRP image.
+- Device state: healthy on Android ABT975; primary aboot stock; recovery
+  stock; backup chain reachable with POWER+VOLUME_UP.
