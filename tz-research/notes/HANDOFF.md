@@ -343,3 +343,13 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   (BBSS binary or SMEM_ID_VENDOR1). EDL rule: only edit the HWI after
   confirming the read text literally contains `bbss_insecure=false`;
   otherwise analyse the BBSS partition first.
+- CORRECTION (same day): the 2019 XBL main code is Thumb-2 and DOES have
+  the FNV-1a HWI parser (0x8033dc4; seed 0x811c9dc5 @0x8033eb0, prime
+  0x01000193 @0x8033eb8, '/' line handling). It parses the HWI text,
+  builds the BSI blob and passes it to the LK via SMEM_ID_VENDOR1
+  (item 0x87; LK `bbry_target_hwi_init` 0x8f657058 calls smem_get
+  0x8f6048b8). Therefore editing the HWI text (bbss_insecure=true, FNV
+  recomputed) flips both XBL and LK; the BBSS inner-GPT partition is
+  counters/anti-rollback/update bookkeeping, not the insecure source.
+  HWI-edit path validated end-to-end (still verify the key exists in the
+  read dump before writing).
