@@ -994,3 +994,51 @@ is disabled on this production build. The D+ -> GND cable path
 (`cable_dload_check`, `usb:force_eDL`) with a timed short release (Pico)
 remains the only way into EDL. This also means a cold power-on would not
 help: the MP download-mode disable is the gate, not the reset type.
+
+## RPMB atomic boot-LUN HWI access — new EDL-free path (2026-12-05, in flight)
+
+Goal: read/write the HWI (LUN1 sector 8151) without EDL by using the
+Qualcomm `MMC_IOC_RPMB_CMD` batch, which runs 3 commands under one host
+claim (atomic partition switch):
+
+1. CMD6 SWITCH: EXT_CSD[179] PARTITION_ACCESS=boot1 (preserving the
+   BOOT_PARTITION_ENABLE bits read from a CMD8 EXT_CSD dump);
+2. CMD18 (read) or CMD25 (write) at sector 8151, 8x512 B;
+3. CMD6 SWITCH back to ACCESS=RPMB (matching the kernel's part_curr, so the
+   driver re-syncs on the next user-area I/O and no block I/O interleaves).
+
+Requirements: the RPMB ioctl path checks `capable(CAP_SYS_RAWIO)` and that
+the opened bdev is the RPMB area (`/dev/block/mmcblk0rpmb`).
+
+PathTrust exec rule (from `security/pathtrust/hooks.c`
+`pathtrust_bprm_set_creds`): exec from a mount without MNT_TRUSTED is
+denied when `is_root(cred) || has_banned_caps() || is_forbidden_sid()`,
+if `pathtrust_enforce` is set. A plain shell (uid 2000, no caps) is
+allowed; after the GhostLock stage-2 empties the capable hook chain,
+capability checks appear satisfied for every process, so the same exec
+policy then blocks /data exec (observed: even the kit binaries stop
+executing after a window).
+
+Workaround implemented: **start the helper before the window and keep it
+running**. It retries open/ioctl until the capable bypass is active, then
+performs the atomic batch. Built freestanding aarch64 static-PIE binaries
+(syscalls only, no libc): `mmc_wait` (read -> /data/local/tmp/hwi_read.bin)
+and `mmc_wait_write` (write from /data/local/tmp/hwi_new.bin, success
+marker /data/local/tmp/hwi_written). ioctl numbers: major 179,
+sizeof(mmc_ioc_cmd)=72, sizeof(mmc_ioc_rpmb)=216.
+
+Verified live:
+- In a GhostLock window, the shell can open `/dev/block/mmcblk0rpmb`
+  (0600 root) despite the DAC mode; and the freestanding helper executes
+  pre-window (log "wait: start" at 10:03:48).
+- Orchestration round 1 (reboot -> start helper -> `rootd --no-reboot`)
+  then made the device disappear from adb and enumerate as 0fca:8041
+  (no adb, no fastboot) for minutes; a USB port reset did not recover it.
+  The device likely crashed during the exploit and needs a physical power
+  cycle. Whether the window opened and the batch ran is unknown; check
+  /data/local/tmp/mmc_wait.log and hwi_read.bin when it returns.
+
+Next: when the device is back, retry with a launcher that restarts the
+helper after each boot while rootd cycles (reboot mode) so the helper
+survives rootd's reboots; if the batch succeeds, validate the HWI with
+`tools/hwi_tool.py check` before crafting the insecure write.
