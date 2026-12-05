@@ -508,3 +508,27 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   Pico/EDL. Everything for the remaining steps is prepared:
   hwi@8151 is empty on this unit -> target `bbss` (LBA 34, 8x4 KiB via
   mmc_multi_s), then hwi_tool patch + mmc_wr_s CMD25 write, then TWRP.
+
+## Current blocker (2026-12-05 ~18:20) — physical power-cycle needed
+
+The eMMC was left in a non-user PARTITION_ACCESS state (EXT_CSD[179]&7=3)
+because the restore CMD6 from the root shell timed out twice; user-FS I/O
+now hangs (adb push/redirects) while `adb shell echo` still answers. Do
+NOT write to /data in this state (boot-LUN corruption risk). Recovery is a
+physical power-off/power-on (the card resets PARTITION_ACCESS at power-up).
+
+After recovery:
+1. Re-run `tools/kgsl_auto.sh` (memory gate is mandatory) with
+   /tmp/rootscan_state pointing near 0x7ec60000 / 0x81e9de00; on ROOT,
+   `adb forward tcp:4444 tcp:4444` then `tools/kone.py --port 4444`.
+2. Push the retry-enabled `mmc_fast` (built 18:14, not yet on the device).
+   It must verify access==0 before switching, read ONE 4 KiB chunk per
+   switch, verify access==0 again, and abort the run if the restore fails.
+3. Alternative parallel route: EDL with the corrected short ordering -
+   power on with NO short (let `usb:: sdp` latch), apply D+->GND ~1.0-1.4 s
+   after power-on, hold ~150 ms, release, then re-cycle VBUS; Pico must be
+   re-tapped to the same node the owner's manual short uses.
+
+Known-good artifacts: kgsl_auto+gate recipe, root shell 4444, blog dump
+(artifacts/device/tzresearch/blog-2026-12-05.bin), FNV convention (kv),
+hwi_tool.py, mmc_seq/mmc_fast sources.
