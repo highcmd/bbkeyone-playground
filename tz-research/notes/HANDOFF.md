@@ -336,3 +336,10 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   `phyboot0hwi`/`phyboot1hwi` partitions) before writing.
 - Still blocked on entering EDL (Pico D+ self-timed trigger). Device is
   healthy on Android ABT975, PRODUCT mode, SELinux Enforcing.
+- Caveat added: the bootchain container has an inner GPT partition **BBSS**
+  (LK `write_phyboot` 0x8f636208 looks it up, "Unable to find BBSS
+  partition"; 0x19a8-byte record). The XBL has no FNV-1a seed, so it gets
+  `bbss_insecure` from something other than the checksummed HWI text
+  (BBSS binary or SMEM_ID_VENDOR1). EDL rule: only edit the HWI after
+  confirming the read text literally contains `bbss_insecure=false`;
+  otherwise analyse the BBSS partition first.
