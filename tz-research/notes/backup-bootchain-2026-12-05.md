@@ -437,3 +437,33 @@ verified read (-5)`), i.e. the tokens are signed and cannot be forged.
 
 The exact raw HWI text (key set + chksum coverage) still requires the EDL
 read of physical partition 1 sector 8151.
+
+## EDL entry via cable_dload — XBL charger-type findings (2026-12-05)
+
+Live XBL log (blog partition, boot with the owner's modified D+→GND cable
+plugged into the PC):
+
+```
+1468092: USB D+ check, Start
+1469970: usb:: cdp
+1470003: USB D+ check, End
+```
+
+i.e. the phone detected the PC's **CDP** port, not a dload signature.
+XBL strings for the charger-type dispatch (function at 0x8041630):
+`usb:: cdp` (return 1), `usb:: dcp` (0), `usb:: other_chg_port` (0),
+`usb:: sdp` (1), `usb:: invalid_chg` (0); types >= 5 -> 0. The
+`usb:force_eDL` string is at XBL VA 0x8041154 (log at 0x804113a, along
+with a PMIC/USB register write: [r7+0xc0]=0x10, clear bit in [r7+0xc4],
+set bit0 in [r7+0xb4], log code 0xde/0xdf).
+
+Kernel-side `adb reboot edl` / `edload` / `emmc_dload` all perform a normal
+restart (the msm-pm.c "secure EDLOAD" path via SCM is not triggered by those
+reason strings; the LK reboot-reason table has no EDL entry: 0x77665500 =
+fastboot, 0x77665502 = recovery, 0x77665503 = alarm, etc.).
+
+Conclusion: the D+→GND cable must present a non-host charger signature
+(`other_chg_port`/`invalid_chg`) at the XBL's D+ check (~1.4 s after XBL
+start). Plugging into a **dumb USB charger** with D+ grounded (D− not driven
+by a host) should produce it; then the phone should force EDL, and the cable
+can be moved to the PC for Sahara/qdl enumeration.
