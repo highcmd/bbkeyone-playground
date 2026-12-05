@@ -384,3 +384,8 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   continuation 0x8f63d410); it does not map to the insecure flag. Keep the
   EDL payload to `bbss_insecure=true` (+FNV); bsis_disabled is not a
   substitute lever on ABT975.
+- Closed shortcut: BCB `update-*bootchain` handlers (0x8f6329fc) read a
+  named partition, check container magic 0x07AB007C/0x779D7ECE and call
+  write_phyboot (0x8f636208) at 0x8f632f80 — which refuses when
+  bbss_wp_type=="permanent". All software write paths into boot-LUN1
+  funnel through that same HWI gate; only EDL bypasses it.
