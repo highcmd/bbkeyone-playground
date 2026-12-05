@@ -103,3 +103,60 @@ either RTAS 0x1004 or code execution that calls `set_bootmode(0,0)`.
 3. Re-enter the backup chain with POWER + VOLUME_UP (confirmed working) to
    test any crafted image. The primary chain (ABT975) remains intact and
    is the fallback.
+
+## Primary aboot swap test — FAILED (device rejected the image)
+
+Executed 2026-12-05 from the *backup chain* fastboot (official recovery role):
+
+```
+$ fastboot flash aboot /tmp/aao_aboot_factory.mbn
+Warning: skip copying aboot image avb footer (aboot partition size: 0, aboot image size: 1949815).
+Sending 'aboot' (1904 KB)  OKAY [  0.107s]
+Writing 'aboot'        OKAY [  0.092s]
+```
+
+`/tmp/aao_aboot_factory.mbn` = AAO548 `emmc_appsboot.mbn` (hashesless, 3 phdrs) with a
+single 4-byte patch: `cmd_oem_set_product_mode` at 0x8f632ce4 `mov r0,#1`
+(`01 00 a0 e3`) -> `mov r0,#0` (`00 00 a0 e3`), so the whitelisted type-1
+command `oem set-product-mode` calls `set_bootmode(0,0)` (FACTORY_MODE).
+
+After `fastboot reboot`, the device produced **no USB enumeration for 117 s**
+(no 0fca PID, no fastboot, no adb) and the owner reported the **white LED
+blinks 3 times at even intervals** — a boot-error indication. Conclusion:
+the ABT975/2019 XBL does **not** boot the hashless AAO LK on this device.
+This is consistent with the 2019 aboot carrying a Qualcomm v3 hash segment
+at 0x1000 (SHA-256 of its LOAD segment). The XBL SHA-256 verifier logic is
+byte-for-byte equivalent between the 2017 and 2019 XBLs (same memcmp of the
+0x20-byte hash, same fatal handler 0x72), and neither XBL embeds the ABL
+hash; so the difference is in the loader/enforcement decision, or the LK
+itself failed early in the 2019 boot environment.
+
+Recovery (in progress): power-cycle, POWER+VOLUME_UP into the backup
+bootchain, then reflash the stock ABT975 aboot:
+
+```
+fastboot flash aboot autoloader_abt975/target/product/bbry_qc8953/emmc_appsboot.mbn
+```
+
+The stock ABT975 image is 1,784,576 B (signed v3 LK). The backup chain
+itself is stored in eMMC physical partition 1 (`BackupBC`, 8150 sectors,
+plus `HWI`, 8 sectors) and the LK's `write_phyboot` refuses updates when
+`bbss_wp_type=permanent`, so it is not writable through the LK.
+
+### What this rules out / what remains
+
+- Ruled out: dropping a hashless (stock or patched) 2017 LK onto the
+  ABT975 primary chain under the 2019 XBL.
+- Remaining primary-chain route: flash a **complete** AAO 2017 bootchain
+  (sbl1 + rpm + tz + devcfg + aboot) so that the 2017 XBL itself loads the
+  2017 LK. PBL anti-rollback is the open question, but the backup chain
+  (AAK171, Aug 2017) boots under the current fuses, so the floor is at
+  most AAK171; AAO548 (Sep 2017) is newer and should pass. This is
+  recoverable only if the backup chain stays reachable from a bad primary
+  XBL (unproven).
+- Remaining non-flash route: a pre-auth code-exec in the always-reachable
+  2017 backup LK (fastboot/authboot surface), then patch `set_bootmode`
+  in RAM / call it directly.
+- EDL: the official ABT975 firehose programmer is in the package; entry
+  method still unproven (`cable_dload_check` = USB D+ to GND at boot).
+
