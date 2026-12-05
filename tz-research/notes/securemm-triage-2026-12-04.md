@@ -38,3 +38,20 @@ arrays (code pointers in .data/b03), or find the command-count check
 (cmp with a max id) near the string usage through the log call
 convention; or start from a known entry (the QSEE app entry at VA 0)
 and follow the init/registration path to the command table.
+
+## Update 2026-12-05: handler-table scan negative
+
+Scanned securemm.b02 (143,026 B) and securemm.b03 (35,008 B) for runs of
+aligned 4-byte values inside the code VA range [0x1000, 0x22F00) (candidate
+absolute handler/command tables). No run of >= 4 such words exists in either
+segment, so the dispatcher does not use an absolute code-pointer table.
+Consistent with the earlier string-xref result: the TA is position
+independent (relative offsets / runtime base) or uses a switch, and the QSEE
+logging uses a format/ID table rather than direct string addresses.
+
+Implication: anchoring `rmp_cmd_handler` needs the PIC base/relocation scheme
+(the QSEE loader applies per-segment relocations from the b01/b04/b05/b06
+metadata) or a dynamic trace; it is not a quick static win and is unlikely to
+influence the boot-time `bbss_insecure` BSI tag anyway, which the XBL/BBSS
+computes before the TEE apps run. The EDL/HWI route remains the primary path
+(brms: the owner's Pico is the last missing piece).
