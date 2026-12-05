@@ -1130,3 +1130,35 @@ the boot LUN reliably; target sector is taken from
 Next: read sector 8151 (the actual HWI text), validate with hwi_tool,
 patch bbss_insecure=true, and write it back with the same single-command
 sequence (CMD25).
+
+## Final EDL-free runbook (read HWI -> patch -> write)
+
+Helpers (aarch64 static-PIE, sources in
+`/home/dev/deeps/keyone-re-artifacts/mmc/`):
+- `mmc_one` (read): target sector from `/data/local/tmp/target_sector`,
+  one single-command sequence per GhostLock window:
+  CMD8 -> CMD6(PARTITION_ACCESS=boot1) -> CMD18 8x512 -> CMD6(user),
+  writes `/data/local/tmp/chunk.bin` + `chunk_done`.
+- `mmc_wr` (write): input `/data/local/tmp/hwi_new.bin` (4096 B), same
+  sequence with CMD25 (write), marker `hwi_written`.
+Both are started pre-window by `tools/wait_mem.sh` (patched in this repo
+to start the helper after the memory gate), so they survive until the
+GhostLock capable window and need no adb at the critical moment.
+
+Steps once adb is back:
+1. `echo 8151 > /data/local/tmp/target_sector`; run one GhostLock window
+   (`keyone-rootd.sh --once`); `watch_chunk.sh` pulls `chunk.bin`.
+2. `python3 tools/hwi_tool.py check chunk.bin` -> real HWI text + FNV
+   convention; `hwi_tool.py set chunk.bin hwi_new.bin bbss_insecure=true`
+   (refuses if the convention is unknown).
+3. Push `mmc_wr` as `/data/local/tmp/mmc_one`, push `hwi_new.bin`, point
+   `wait_mem.sh` at it, run another GhostLock window; marker
+   `hwi_written` confirms the eMMC write.
+4. Boot an unsigned TWRP (`twrp_mfi.img` in keyone-re-artifacts);
+   expect `bbry_is_insecure: TRUE` / "Ignoring auth failure on insecure
+   device" and TWRP to start.
+
+Caveats: the target phone currently has adbd stuck "offline" after many
+exploit cycles (physical reboot needed); host xHCI 0000:67:00.4 wedges on
+re-enumeration (watchdog script in the job tmp; not required for the
+on-device helper, only for adb).
