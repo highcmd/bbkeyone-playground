@@ -817,3 +817,48 @@ LK parser. **Validate it on the real read:** run
 `python3 tools/hwi_tool.py check hwi_read.bin`; if the factory chksum does
 not match, stop and re-derive the algorithm from the actual file before
 writing anything.
+
+## Boot order correction: the AAK171 stage in boot-LUN1 runs first and
+## reads the HWI text (2026-12-05, from the BBSS boot logs)
+
+Re-reading the `bbsslog_*.txt` entries in the blog dump in order gives the
+real early-boot sequence (every boot, not only backup-key-combo boots):
+
+```
+AAK171  (bbsslog: "Version: AAK171", "Secure")
+  PON/POFF reasons, "MMC init", "Boot partition: 1"
+  product = bbb100
+  variant = emea
+  pcb_rev = 9 / pop_rev = 1
+  bsis_type = bsis_lite
+  pcb_name = PCB-61876-001-1 / pop_name = POP-63134-001-1
+  (vtnvfs perm.bin bootcontrolblock reads)
+  BBSS bootcount / boottime
+  Loading PRIMARY SBL
+  Authenticating SBL
+  Sig info: ec_agent, 20190328.100103, APBC   <- authenticates ABT975
+```
+
+Interpretation: the PBL loads the first BlackBerry stage from the eMMC
+**boot LUN 1** — this is the AAK171 "backup SBL"/BBSS stage living in the
+BackupBC container (hence `backup_bc_ver=AAK171`). That stage reads the
+HWI text (`Boot partition: 1`, then prints the exact HWI key/value lines),
+builds the BSI blob, and then loads/authenticates the primary SBL
+(ABT975, sig ec_agent 20190328, APBC) from the `sbl1` partition. The
+primary ABT975 XBL receives the BSI via SMEM (LK `bbry_target_hwi_init`
+reads SMEM item 0x87), so `bbss_insecure` originates from the HWI text
+read in the AAK171 stage.
+
+Consequences:
+- The physical HWI text at LUN 1 sector 8151 **is** the runtime source of
+  product/variant/bsis_type/bbss_insecure for the whole chain; the EDL
+  write target is correct.
+- The HWI text is integrity-protected only by the FNV-1a chksum (the
+  container partitions themselves are not re-hashed for this data
+  partition), so the edit is viable.
+- The FNV convention must match the AAK171 stage's parser (2017 family,
+  same as the AAO LK `hwi_parse`); validate against the real read with
+  `hwi_tool.py check` before writing.
+- The strings "Loading PRIMARY SBL"/"Backup boot key combo active" are in
+  the AAK171 stage inside boot LUN 1, not in the ABT975 `sbl1_signed.mbn`
+  (which explains their absence from the firmware files).
