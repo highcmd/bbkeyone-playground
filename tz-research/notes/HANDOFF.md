@@ -317,3 +317,22 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   write it back, and boot an unsigned TWRP image.
 - Device state: healthy on Android ABT975; primary aboot stock; recovery
   stock; backup chain reachable with POWER+VOLUME_UP.
+
+## 2026-12-05/06 autonomous iteration — bypass proof + EDL prep
+
+- Proved in the ABT975 LK that every `verify_hlos_image` (0x8f656494)
+  failure path converges on 0x8f6564dc, which checks `is_secure`
+  (0x8f6577e4 -> flag 0x8f798fb4) first: with `bbss_insecure=true` it logs
+  "Ignoring auth failure on insecure device" and returns **success**, even
+  with the stock ADBI bootsig token present and mismatched. The HWI edit is
+  therefore sufficient; factory/RPMB/AuthBoot are not involved.
+- eMMC EXT_CSD confirmed the boot LUN is not hardware write-protected
+  (BOOT_WP=0x00); `bbss_wp_type=permanent` is only HWI text.
+- Fastboot is a dead end: OEM commands need AuthBoot types (type 1 only
+  allowed, no password), `fastboot boot` unknown, `flash` hangs, phyboot
+  partitions not exposed.
+- Prepared EDL read of the full LUN1/LUN2 plus `tools/bootlun_find_hwi.py`
+  to locate the effective HWI (physical sector 8151 vs inner
+  `phyboot0hwi`/`phyboot1hwi` partitions) before writing.
+- Still blocked on entering EDL (Pico D+ self-timed trigger). Device is
+  healthy on Android ABT975, PRODUCT mode, SELinux Enforcing.
