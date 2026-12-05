@@ -892,3 +892,29 @@ bootselect partition (magic BSel/version 0x00010001 and flag words). If a
 flag selects a service/factory/download mode, it may be an alternative to
 (or complement of) the `bbss_insecure=true` HWI patch. Do not touch it in
 the first session unless the HWI path fails.
+
+## bsis_type is validated but not a second insecure lever (2026-12-05)
+
+Static check of the `bsis_type` consumer in the ABT975 LK:
+
+- 0x8f63d3a4: `get_bsi("bsis_type")` then strcmp against the four allowed
+  values at 0x8f6e22f4 ("bsis_disabled"), 0x8f6e2304 ("bsis_lite"),
+  0x8f6e2310 ("bsis_pka"), 0x8f6e231c ("bsis_gv"). Any other value hits
+  the error path at 0x8f63d6c0 ("'%s' is not a valid value for bsis_type!").
+- All four valid values take the same continuation (0x8f63d410), which
+  only chooses a return status from another field at [sp+0xc]; no path
+  maps bsis_type to the insecure flag.
+- The insecure flag used by `verify_hlos_image` remains the single
+  `bbss_insecure` BSI key (checked in the common failure exit 0x8f6564dc),
+  and the XBL checks the same `bbss_insecure` key. Setting
+  `bsis_type=bsis_disabled` in the HWI is therefore not a substitute
+  lever on this build (it only has to remain one of the four valid
+  values).
+- Adjacent serializer 0x8f63d900 copies a fixed-ordered BSI key set into
+  the blob (bsis_type, bbss_insecure, bbss_wp_type, product, variant,
+  pcb/pop data, ...), matching the `androidboot.binfo.*` cmdline order;
+  this supports the assumption that `bbss_insecure` is a normal HWI/BSI
+  key and not computed from bsis_type.
+
+Conclusion: keep the EDL payload as `bbss_insecure=true` (+ FNV). The
+`bsis_type` edit is optional and not expected to change security.
