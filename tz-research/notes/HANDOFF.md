@@ -460,3 +460,8 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   the helper logs show it never got past open in the missed cycles. A
   clean power-cycle of the phone may restore exploit reliability.
   Pico/EDL remains the robust finish.
+- rootd21 (10 cycles) exhausted with no usable window: stage 2 reached
+  permissive but the capable hook was not emptied (helper never opened the
+  RPMB device). The exploit hit-rate degraded after the long run (last
+  good windows 13:21/13:41/13:59). A full power-off/power-on of the phone
+  should restore the exploit state; alternatively use Pico/EDL.
