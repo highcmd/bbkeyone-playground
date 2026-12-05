@@ -58,3 +58,56 @@ state is derived from the boot secure info built from the HWI (keys
 `bbss_*` counters). If `bsis_type` can be set to `bsis_disabled` (or the
 BBSS counters changed) with a valid checksum, the LK should skip verification
 and boot an unsigned TWRP/LineageOS image.
+
+## HWI session runbook (when EDL is established)
+
+Resolve filenames: run qdl from the repo root and pass `--include
+tools/edl_recovery` (or place this directory in the include path), since the
+XMLs reference bare names (`hwi_new.bin`).
+
+1. Read BackupBC + HWI (safe, read-only):
+
+```
+qdl --debug --storage emmc --include tools/edl_recovery \
+    autoloader_abt975/target/product/bbry_qc8953/qcbc/fh/prog_emmc_firehose_8953_ddr.mbn \
+    tools/edl_recovery/read_backupbc_hwi.xml
+```
+
+2. Inspect the HWI text:
+
+```
+python3 tools/hwi_tool.py show  hwi_read.bin
+python3 tools/hwi_tool.py check hwi_read.bin
+```
+
+Expect keys `product`, `variant`, `pcb_name`, `pop_name`, `bsis_type`,
+`bbss_insecure=false`, `bbss_wp_type=permanent`, ... and a valid FNV `chksum`.
+
+3. **WP probe** — write the identical 4096 bytes back:
+
+```
+cp hwi_read.bin hwi_new.bin
+qdl --debug --storage emmc --include tools/edl_recovery \
+    autoloader_abt975/target/product/bbry_qc8953/qcbc/fh/prog_emmc_firehose_8953_ddr.mbn \
+    tools/edl_recovery/write_hwi.xml
+```
+
+- Write acknowledged -> boot LUN is writable; go to step 4.
+- Write rejected (`/read/write errors`, firehose `NACK`) -> eMMC boot-area
+  permanent WP (`B_PERM_WP_EN`); the HWI edit route is blocked. Do not retry
+  destructively; switch to the BSI-store / other levers.
+
+4. Craft the insecure HWI (keep line order; the tool rewrites only edited
+   lines and the chksum):
+
+```
+python3 tools/hwi_tool.py set hwi_read.bin hwi_new.bin bbss_insecure=true
+python3 tools/hwi_tool.py check hwi_new.bin
+```
+
+5. Write it, power-cycle, and boot the unsigned TWRP/LineageOS image. In the
+   LK log look for `bbry_is_insecure: TRUE` / `Ignoring auth failure on
+   insecure device` (blog partition) and on the device for the TWRP splash.
+
+Note: `bbss_wp_type=permanent` only stops LK's own bootchain update; it is
+not consulted by EDL. The real gate is the eMMC WP bit, tested by step 3.
