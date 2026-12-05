@@ -282,3 +282,43 @@ handling plausibly clears the PMIC scratch channel.
 
 This avoids the 2017/2019 environment mismatch of the AAO route and the
 LK-initiated reboot channel that the XBL appears to clear.
+
+## TWRP attempt and the recovery-in-boot design (2026-12-05)
+
+The owner's goal is TWRP/LineageOS, not the stock Android. Tested:
+
+1. `fastboot flash recovery twrp-3.2.1-0-keyone.img` (25,532 KB sent; OKAY).
+2. `adb reboot recovery` -> the device showed the **AOSP recovery "lying robot /
+   Error!"** screen (no USB) instead of TWRP, and subsequent boots re-entered
+   AOSP recovery (the misc BCB `boot-recovery` is not cleared because the
+   recovery does not run to completion).
+
+Offline findings:
+
+- The ABT975 package's `boot.img` and `recovery.img` are **byte-identical**
+  (sha256 `3f29787b924d...`), i.e. KEYone uses a recovery-in-boot image
+  layout: the recovery ramdisk is in the same image as the normal boot.
+- The stock ramdisk (gzip, 1,488,386 B -> 3,461,632 B) contains `recovery`
+  and `init` but no TWRP. The TWRP image is a valid boot image (kernel
+  18,717,601 B, ramdisk 7,421,436 B -> 18,907,136 B gzip, contains `TWRP`/
+  `teamwin`) but uses **page size 4096** while the stock image uses 2048.
+- The LK has `app/aboot/recovery.c`, `Recovery command: %d %s`,
+  `ERROR: Cannot read recovery_header`, `ERROR: No recovery partition
+  found`, `Keystore verification failed! Continuing anyways...` and
+  `Device is unlocked! Skipping verification...`.
+
+Interpretation: the recovery boot path expects the BlackBerry/stock
+recovery-header layout; the raw TWRP recovery image is not booted there and
+the LK falls back to the AOSP recovery ramdisk (from the boot partition),
+hence the observed error screen and the boot-left-in-recovery loop.
+
+Next plan (owner-approved direction: TWRP is success):
+- Flash TWRP to the **boot** partition (recovery-in-boot target) and let the
+  normal boot path load it; the H10 finding that the device-info template
+  ships unlocked=1 makes `Device is unlocked! Skipping verification...` a
+  real possibility for `verify_hlos_image`, which would allow the unsigned
+  TWRP to boot.
+- Recovery if it fails: POWER+VOLUME_UP -> backup chain -> restore the stock
+  `boot.img` from the ABT975 package (the image is identical to recovery.img).
+- The stuck AOSP-recovery loop is cleared by `Reboot system now` in the AOSP
+  recovery menu (Power+VolumeUp on the robot screen) which clears the BCB.
