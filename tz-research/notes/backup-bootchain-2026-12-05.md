@@ -322,3 +322,42 @@ Next plan (owner-approved direction: TWRP is success):
   `boot.img` from the ABT975 package (the image is identical to recovery.img).
 - The stuck AOSP-recovery loop is cleared by `Reboot system now` in the AOSP
   recovery menu (Power+VolumeUp on the robot screen) which clears the BCB.
+
+## TWRP / custom recovery verification — closed (2026-12-05)
+
+Owner goal restated: TWRP / LineageOS; stock Android need not boot.
+
+Four image variants were flashed and tested; all were rejected by the LK
+(fastboot revert / AOSP error):
+
+1. `twrp-3.2.1-0-keyone.img` -> `recovery` partition (page 4096,
+   second=0). `adb reboot recovery` showed the AOSP recovery "robot/Error"
+   and the device looped into recovery.
+2. The same TWRP image -> `boot` partition. Rejected.
+3. Repack A: stock ABT975 kernel (21,950,539 B) + stock normal ramdisk
+   (1,488,386 B) + TWRP ramdisk (7,421,436 B) in the `second` field,
+   page 2048 (`/tmp/twrp_second_stockkernel.img`), flashed to boot and
+   recovery. `fastboot continue` returned OKAY but no Android / no recovery;
+   the device reverted to fastboot.
+4. Repack B: byte-identical to the stock `boot.img` except the `second`
+   data region replaced by the TWRP ramdisk + zero padding to the exact
+   stock size (9,044,616 B); header and file size unchanged
+   (`/tmp/twrp_second_padded.img`). Rejected the same way.
+
+Conclusions:
+- The ABT975/2019 LK verifies the **entire** boot/recovery image against
+  the BlackBerry ECC-512/APBI token in `bootsig`/`recoverysig`; any byte
+  change (even only the `second` data) fails and the LK reverts to fastboot.
+- The KEYone uses a recovery-in-boot layout (`boot.img` and `recovery.img`
+  in the ABT975 package are byte-identical; the `second` blob is the 14.7 MB
+  AOSP recovery cpio: init, recovery.fstab, res/images/error_text.png, ...).
+- Compiling TWRP for Android 8.1 does not address the wall: the image is
+  unsigned regardless of the Android version. TWRP/LineageOS require the
+  AuthBoot verification bypass, i.e. the same LK/TEE code-exec or the
+  RPMB `set_bootmode(0,0)` FACTORY_MODE lever as the unlock goal.
+- The device was restored to stock boot/recovery and Android ABT975
+  (`sys.boot_completed=1`) after each test.
+
+Remaining avenues: pre-auth LK code-exec in the always-reachable 2017
+backup chain (then call `set_bootmode(0,0)` / patch the verifier), a TEE
+code-exec, or a vendor-signed artifact (unlock token) which is unavailable.
