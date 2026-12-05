@@ -436,3 +436,17 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   not re-enumerated yet; when it is back, run one window to read
   container sector 0 and check for the inner GPT ("EFI PART" at 0x200),
   then set target_sector to the HWI partition's start sector.
+- BREAKTHROUGH (2026-12-05 13:41): corrected CMD6 (index 179<<16) +
+  single-command MMC_IOC_CMD path read the boot-LUN container GPT
+  (sha a2f21424...). Inner GPT: hwi 8151..8158, padr1 8150, bbss 34..206,
+  sblr 207..902, devcfgr 903..979, tzr 980..3962, rpmr 3963..4303,
+  abootr 4304..8059. So the real HWI is exactly the 4 KiB at LBA 8151.
+- One window is needed to read the HWI text (target_sector=8151 already
+  set; one-shot helper mmc_one reads one 4 KiB chunk per GhostLock window,
+  single MMC_IOC_CMD sequence CMD8/CMD6/CMD18/CMD6).
+- BLOCKER: after many cycles the phone enumerates on USB (0fca:8042) but
+  adbd is stuck "offline" (adb kill-server + xHCI rebind do not fix it);
+  a physical reboot (power button; if needed POWER+VOLUME_UP for the
+  backup chain) is required. Loops are stopped. Host xHCI controller
+  0000:67:00.4 wedges on repeated re-enumeration - watchdog script was
+  used; the adbd-offline state is distinct and needs the phone reboot.
