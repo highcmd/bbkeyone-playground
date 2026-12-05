@@ -399,3 +399,8 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   isdbtmm found and ISDB-T is unused on EMEA -> deprioritize. TAs live in
   the permission-denied `firmware` partition; drmprov is a future TEE
   target once /firmware is readable (root/EDL).
+- Clarified (prevents wasted test): the MFI cmdline marker only helps in
+  factory mode and lets the NV/blocklist check pass with "proceeding with
+  boot anyways"; the HLOS token verification (0x8f656494) still runs in
+  product mode and fails for unsigned images. Only bbss_insecure=true (or
+  the signed hlos_unsigned token) bypasses it.
