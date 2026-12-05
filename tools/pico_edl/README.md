@@ -69,3 +69,11 @@ import edl; print(edl.run_sniff(50,0))
 
 Power the phone on while the call is running. Tune `hold_ms` (20-120) and
 `rise_delay_ms` (0-20) by sweep until `05c6:9008` appears.
+
+## Variant F (Pico-only, auto, no host control)
+
+Copy `main.py` to the Pico as `/main.py`. Wiring: GP2 tapped onto the
+phone-side D+ node (PC-side D+ still connected), GND common. The Pico watches
+D+ until the phone raises it (PHY attach during boot), shorts it for 50 ms,
+releases, and repeats. Power the phone on with the Pico running; if the first
+D+ high happens at the XBL check, the EDL signature is presented exactly then.
