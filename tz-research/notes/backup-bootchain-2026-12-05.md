@@ -602,3 +602,72 @@ read dump as `hwi_new.bin`). If the firehose ack is OK, boot-LUN writes are
 possible and the insecure edit can proceed; if it errors on the write, the
 boot LUN is permanently protected and the HWI edit is dead — fall back to
 the BSI-store path (LK `bsi_update` / BSI seed) or another lever.
+
+## eMMC boot-area WP: OFF (EXT_CSD read, 2026-12-05)
+
+`/sys/kernel/debug/mmc0/mmc0:0001/ext_csd` (readable in the permissive window)
+decoded:
+
+- byte[177] BOOT_WP        = 0x00  -> no B_PWR_WP_EN, no B_PERM_WP_EN
+- byte[178] BOOT_WP_STATUS = 0x00  -> boot partitions not write-protected
+- byte[179] PARTITION_CONFIG = 0x08 -> BOOT_PARTITION_ENABLE=1 (boot1),
+  PARTITION_ACCESS=0 (user area)
+- byte[166] WR_REL_PARAM = 0x14, byte[167] WR_REL_SET = 0x1f (power-fail
+  reliability only), EXT_CSD_REV = 0x08 (eMMC 5.1)
+
+Conclusion: the backup bootchain LUN (LUN 1, BackupBC 8150 sectors + HWI at
+8151) is **not hardware write-protected**. `bbss_wp_type=permanent` is only
+a declared HWI string used by LK's software refusal in `write_phyboot`; it
+does not reflect an eMMC WP bit. Therefore an EDL/firehose write of the HWI
+is physically possible. (The remaining gate is entering EDL, i.e. the Pico
+D+ trigger.)
+
+## Factory mode: RPMB-backed, blocked by AuthBoot (2026-12-05)
+
+- Boot mode files `BOOT_MODE_TYPE`/`BOOT_MODE_CTR` are not in the `perm`
+  vtnvfs image; LK logs "Unknown mode read from RPMB" -> the store is RPMB,
+  read/written through the LK's SCM/vtnvfs layer.
+- `read_boot_mode_type` (0x8f64d578) accepts "FACTORY_MODE"/"PRODUCT_MODE";
+  `get_boot_mode` (0x8f64d664) returns 0=factory, 1=product, 2=expired
+  factory (count==0 plus a check), -1=unknown.
+- `oem set-factory-mode` handler (0x8f635770) -> `set_boot_mode(0,0)`
+  (0x8f64d960): writes CTR=100, TYPE=FACTORY_MODE to RPMB and reboots to
+  fastboot (0x77665500). Product->factory triggers a "Factory transition
+  wipe" (metadata/nvuser; string "Skipping Factory transistion wipe" exists
+  for the no-wipe path). `oem set-product-mode` is the reverse (CTR=0).
+- Verification bypass exists in the boot path: after `verify_hlos_image`
+  fails, if `get_boot_mode()==0` the LK logs **"Device is in factory mode
+  continuing..."** (0x8f6d9b7c) and keeps booting; image type classification
+  (0x8f6578c4) then rejects only SFI images ("SFI image booting disabled in
+  factory mode", blink code 0x7f), while images whose cmdline lacks
+  `androidboot.imagetype=sfi` are MFI and allowed.
+- The stock boot.img cmdline (header offset 0x40) contains
+  `androidboot.imagetype=sfi`; a TWRP repack must change it to `=mfi`
+  (`tmp/twrp_mfi.img` prepared: stock kernel + TWRP second, marker patched).
+- BLOCKED: AuthBoot. The compiled OEM permission table gives
+  `oem set-factory-mode` auth type 6 (RTAS/server-signed) and
+  `oem set-product-mode` type 1 (device password; no password set, so
+  allowed). In fastboot:
+  - `oem set-factory-mode` -> FAILED "authboot command permission denied"
+  - `oem set-product-mode` -> SUCCESS (wrote PRODUCT_MODE/CTR=0)
+  - `oem device-info`/`mmcinfo`/`gptinfo`/`read:` -> denied (types 8/3)
+  - `fastboot boot` -> "unknown command" (not implemented)
+  - `fastboot flash boot stock.img` -> hangs the LK (auth handshake);
+    recovered with a USB port reset (`usbreset 001/053`)
+- The phyboot partitions (`phyboot0`, `phyboot0hwi`, `phyboothwi`,
+  `phyboot1`, `phyboot1hwi`) are NOT in the fastboot partition table
+  (`getvar partition-size:...` empty), so no fastboot HWI read/write path.
+
+Side observation: before the reboot the unit was in SELinux Permissive (a
+leftover from an earlier exploit session); in that window the `shell` user
+could open raw block devices and root-owned files despite 0600 modes (DAC
+bypass), which allowed the EXT_CSD read, `ssd`/`perm`/`blog` dumps and
+read/write opens. After `fastboot reboot` SELinux is Enforcing again and
+those accesses are not generally available without re-winning root.
+
+Next: with the boot LUN confirmed writable, the Pico/EDL session can read the
+HWI, probe a same-bytes write, then set `bbss_insecure=true` and boot
+`twrp_mfi.img` in PRODUCT mode (the insecure path does not need factory mode).
+Alternative if EDL stays unavailable: win full root (KGSL), remount mmcblk0
+filesystems read-only, and issue the CMD6 PARTITION_ACCESS switch + CMD17/24
+to LUN1 sector 8151 from a helper (race-sensitive, EDL strongly preferred).
