@@ -499,3 +499,24 @@ The force_eDL condition is the inconsistency between the PMIC charger type
 `cable_dload_check` (0x8042e7c): a hard-grounded D+ with a host-like PMIC
 type selects the dload path. The tight timing is avoided by the
 open-then-replug sequence rather than manual release timing.
+
+## EDL tooling status (2026-12-05)
+
+Host is fully prepared:
+- `qdl 1.0+git20250319` (Debian) with read support; official ABT975 firehose
+  programmer `autoloader_abt975/.../qcbc/fh/prog_emmc_firehose_8953_ddr.mbn`;
+  XMLs in `tools/edl_recovery/` (read BackupBC+HWI; write HWI).
+- `python3-serial` and `mpremote 1.29.0` installed for Pico control/file copy.
+
+Pico EDL trigger prepared in `tools/pico_edl/`:
+- `main.py`: Pico-only auto trigger - GP2 taps the phone-side D+, waits for
+  the phone PHY to raise D+, shorts D+ to GND for 50 ms, releases, repeats.
+- `edl.py` + `host_sweep.py`: VBUS-switched (variant A) and self-timed sniff
+  (`run_sniff`) variants with parameter sweeps.
+- Wiring: GP2 <-> phone-side D+ (PC-side D+ still connected), GND common;
+  VBUS/D- unchanged; Pico on its own USB port.
+
+Manual cable attempts already proved the XBL takes the dload path
+(`usb:force_eDL` x5, no LK log after), so the remaining issue is only the
+Sahara USB initialisation with a functional D+ -> the Pico's anchored
+short/release is expected to solve it.
