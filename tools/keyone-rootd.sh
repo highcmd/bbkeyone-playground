@@ -65,26 +65,36 @@ cycle(){
   adb shell 'rm -f /data/local/tmp/ghost_written /data/local/tmp/selinux.log /data/local/tmp/rootshell_up /data/local/tmp/.rootsh /data/local/tmp/.rootsh2 /data/local/tmp/root_ok /data/local/tmp/root_proof; sync' >/dev/null 2>&1
   log "memory gate"
   timeout 330 adb shell 'sh /data/local/tmp/wait_mem.sh 45000 100' >/dev/null 2>&1
-  log "stage 1 (selinux)"
+  # Capable-first: ghostlock-rootsh2 wins reliably on a fresh boot, while
+  # stage 1 (selinux_enforcing=0) tends to panic the phone ~40 s later. Win
+  # the capable window first, then run stage 1 inside it; the pre-started
+  # mmc helper opens the rpmb node as soon as SELinux goes permissive.
+  local bid; bid=$(boot_id)
+  log "stage 2 first (capable) boot=${bid:-?}"
+  stage2 ghostlock-rootsh
+  stage2 ghostlock-rootsh2
+  if wait_window 120 "$bid"; then
+    log "capable window; stage 1 (permissive) in-window"
+    adb shell 'nohup /data/local/tmp/ghostlock-selinux > /data/local/tmp/selinux.log 2>&1 &' >/dev/null 2>&1
+    timeout 90 adb shell 'i=0; while [ $i -lt 60 ]; do [ -f /data/local/tmp/ghost_written ] && break; sleep 1; i=$((i+1)); done' >/dev/null 2>&1
+    local g; g=$(ge)
+    log "post-stage1 GE=${g:-offline}"
+    return 0
+  fi
+  log "capable-first missed; stage 1 first fallback"
   adb shell 'nohup /data/local/tmp/ghostlock-selinux > /data/local/tmp/selinux.log 2>&1 &' >/dev/null 2>&1
   timeout 100 adb shell 'i=0; while [ $i -lt 75 ]; do [ -f /data/local/tmp/ghost_written ] && break; sleep 1; i=$((i+1)); done' >/dev/null 2>&1
   if [ "$(state)" != "device" ]; then
     log "adbd dropped after stage 1; waiting up to 60s"
     timeout 60 adb wait-for-device >/dev/null 2>&1 || true
   fi
-  local g; g=$(ge)
-  if [ "$g" != "Permissive" ]; then log "stage 1 lost (GE=${g:-offline})"; return 1; fi
-  local bid; bid=$(boot_id)
+  local g2; g2=$(ge)
+  if [ "$g2" != "Permissive" ]; then log "stage 1 lost (GE=${g2:-offline})"; return 1; fi
+  bid=$(boot_id)
   log "permissive; stage 2 (capable) boot=${bid:-?}"
   stage2 ghostlock-rootsh
-  stage2 ghostlock-rootsh2      # second variant in parallel: the phone
-                                # usually reboots ~40 s after stage 1
-  if wait_window 150 "$bid"; then return 0; fi
-  if [ "$(state)" = "device" ] && [ "$(boot_id)" = "$bid" ]; then
-    log "stage 2 missed; retry in-boot"
-    stage2 ghostlock-rootsh2
-    wait_window 150 "$bid" && return 0
-  fi
+  stage2 ghostlock-rootsh2
+  if wait_window 120 "$bid"; then return 0; fi
   return 1
 }
 
