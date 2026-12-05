@@ -966,3 +966,31 @@ the insecure flag is what bypasses the token failure. Do not flash an
 MFI-only TWRP image in product mode expecting it to boot: the token check
 still fails. The order of levers is: `bbss_insecure=true` (or the signed
 `hlos_unsigned` token) -> then any unsigned image boots.
+
+## Software EDL via IMEM dload_type — tested and disabled on MP build (2026-12-05)
+
+Live experiment (GhostLock root, SELinux permissive, uid 0):
+
+- Kernel advertises `/sys/kernel/dload/emmc_dload` (CONFIG_MSM_DLOAD_MODE=y):
+  writing 1 stores **EMMC_DLOAD_TYPE = 0x2** into IMEM 0x18
+  (qcom,msm-imem-dload-type; DT node present).
+- Window 1: BEFORE=0, WRITE_OK, AFTER=1 (root, permissive), then
+  `adb reboot`. The device booted Android normally; the EDL catcher saw
+  no 05c6:9008 for 120 s.
+- Window 2: BEFORE=**0** (the boot chain had cleared the flag during the
+  previous boot), set to 1 again, then `echo b > /proc/sysrq-trigger`
+  (minimal restart). Again no EDL; device booted Android.
+- Kernel source: `msm-poweroff.c` comment "Task: 6316803, disable
+  download mode on MP branch" with `static int download_mode = 0;`.
+  The `edl` reboot path needs `qcom,msm-imem-emergency_download_mode`,
+  which is absent from the msm8953 DT (only dload-type/restart_reason/
+  boot_stats/pil exist), so `adb reboot edl` can never work here.
+- XBL has boot_dload.c and "device need reset by qsee, don't clear dload
+  flag!" — the flag is consumed/cleared, but production firmware does not
+  enter Sahara from it.
+
+Conclusion: software EDL entry (IMEM dload_type, SCM edload, reboot edl)
+is disabled on this production build. The D+ -> GND cable path
+(`cable_dload_check`, `usb:force_eDL`) with a timed short release (Pico)
+remains the only way into EDL. This also means a cold power-on would not
+help: the MP download-mode disable is the gate, not the reset type.

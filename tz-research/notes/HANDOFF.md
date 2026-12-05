@@ -419,3 +419,9 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   len=2 path 0x740a does check remaining>=v+4 before use; len=1 0x7324
   builds via 0x9598. Remaining audit: 0x7634/0x7696/0x755a and the
   offset/len pre-pass 0x726c..0x72aa.
+- Software EDL tested live and closed: GhostLock root + permissive wrote
+  IMEM dload_type=2 via /sys/kernel/dload/emmc_dload (WRITE_OK/AFTER=1,
+  CONFIG_MSM_DLOAD_MODE=y), but `adb reboot` and `sysrq b` both booted
+  Android and the boot chain cleared the flag (next BEFORE=0). Kernel:
+  "disable download mode on MP branch" (download_mode=0, Task 6316803);
+  DT lacks emergency_download_mode. => only cable/D+ (Pico) reaches EDL.
