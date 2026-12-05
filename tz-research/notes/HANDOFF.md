@@ -374,3 +374,9 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   preserves line endings and chksum formatting, and refuses to write when
   no known convention matches (override only with --force after analysis).
   Tested round-trip on all conventions plus refusal on a bad chksum.
+- New inner-GPT lead: the LK reads a `bootselect` partition in the normal
+  boot path (0x8f62c540; magic "BSel" 0x6c655342, version 0x00010001,
+  flag word at +0xc gating global 0x8f7cb528). It is not in the user-area
+  GPT, so it lives in the boot-LUN container. EDL read phase should dump
+  and decode it as a fallback lever (service/download flag?) if the HWI
+  insecure patch does not boot TWRP.
