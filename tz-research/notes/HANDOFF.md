@@ -389,3 +389,8 @@ Loop stays active; every iteration: notes + commit, no user prompts.
   write_phyboot (0x8f636208) at 0x8f632f80 — which refuses when
   bbss_wp_type=="permanent". All software write paths into boot-LUN1
   funnel through that same HWI gate; only EDL bypasses it.
+- isdbtmm TA first-pass triage done (notes/isdbtmm-triage-2026-12-05.md):
+  32-bit ARM stub + Thumb-2 body, PlayReady + secure-SFS TA; handler
+  strings (cmd/rsp size checks), SFS path authorization, framework
+  handlers at 0xd3c/0xdcc/0x11e8/0x1180. No exploit yet; GOT-relative
+  addressing complicates xrefs; reachability on EMEA unconfirmed.
