@@ -28,6 +28,11 @@ if [ "$ok" != 1 ]; then exit 1; fi
 timeout 25 adb push /home/dev/deeps/keyone-re-artifacts/mmc/mmc_fast /data/local/tmp/mmc_fast >/dev/null 2>&1
 SEC=$(cat "$D/next_sec" 2>/dev/null || echo 34)
 timeout 10 python3 "$K" --port 4444 'for p in $(pgrep -f "/data/local/tmp/mmc_"); do kill $p; done; cd /data/local/tmp; rm -f mmc_fast.log gpt_check.bin seq_done b34.bin; echo $SEC > target_sector; echo 1 > target_chunks; echo 0 > target_chunks2; (setsid ./mmc_fast > mmc_fast.log 2>&1 &); sleep 3; cat mmc_fast.log; echo READER_GO' >> "$D/post_root.log" 2>&1
+sleep 5
+if [ ! -f "$D/bbss/b$SEC.bin" ]; then
+  timeout 10 python3 "$K" --port 4444 "base64 -w0 /data/local/tmp/b$SEC.bin 2>/dev/null" > "$D/b64.txt" 2>/dev/null
+  if [ -s "$D/b64.txt" ]; then base64 -d "$D/b64.txt" > "$D/bbss/b$SEC.bin" 2>/dev/null; echo "$(date +%H:%M:%S) fetched b$SEC EARLY" >> "$D/post_root.log"; fi
+fi
 for i in $(seq 1 90); do
   if adb shell 'test -f /data/local/tmp/seq_done' 2>/dev/null; then echo "$(date +%H:%M:%S) seq_done" >> "$D/post_root.log"; break; fi
   if adb shell 'test -f /data/local/tmp/b34.bin' 2>/dev/null; then echo "$(date +%H:%M:%S) b34 present" >> "$D/post_root.log"; fi
