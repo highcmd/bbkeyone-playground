@@ -1516,3 +1516,29 @@ then CMD18 1-block (512 B) probe before the 8-block read; (c) reopen the
 fd ONCE more after the successful switch. The reader already retries
 with reopen up to 3 times; capture the full log next window (the root
 shell cat is cut at 3 s).
+
+### 2026-12-06 20:25 — ABT975 fastboot whitelist audit: no unauth path to BBSS
+
+Subagent static audit (LK ABT975, image LOAD 0xa000 -> 0x8f600000):
+
+- Whitelist 38 entries at 0x8f6e0ed0; policy 0x8f63a4a4. Type 1 (= no
+  password handshake only -> effectively unauthenticated here):
+  flash:/erase:/download:, oem enable-usb-reset, oem led:/setled:,
+  oem erase-ddr-training-primary/backup, oem parthash:,
+  oem set-product-mode.
+- write_phyboot 0x8f636208 has exactly two callers: (a) flash:phyboot via
+  cmd_flash 0x8f6304ac -> cmd_flash_mmc 0x8f62fd68 -> dispatcher
+  0x8f62efb4; the phyboot names are table type 3 -> RTAS 0x1001, and
+  write_phyboot itself rejects any name except exact "phyboot";
+  (b) the boot-time BCB updater 0x8f6329fc (update-*bootchain BCBs from
+  misc; misc is type 10 -> RTAS 0x1008 in product mode).
+- The bbss_wp_type=="permanent" refusal (0x8f636260) happens BEFORE the
+  partition switch/mmc_write, so even a permitted caller cannot write.
+- Only type-1 boot-partition writer: oem erase-ddr-training-backup
+  (0x8f635654 -> erase_boot_partition 0x8f61148c, access 2) - the spare
+  boot LUN, NOT the BBSS LUN (access 1). Boot-area DoS only.
+- The HWI writer 0x8f635e9c is dead code (zero xrefs).
+
+Verdict: no unauthenticated fastboot/BCB path writes physical partition 1
+/ BBSS. The KGSL-root + /dev/block/mmcblk0 route (proven: CMD6 boot1
+rc=0, access=1) and EDL remain the only LUN1 accesses.
