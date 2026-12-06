@@ -532,3 +532,21 @@ After recovery:
 Known-good artifacts: kgsl_auto+gate recipe, root shell 4444, blog dump
 (artifacts/device/tzresearch/blog-2026-12-05.bin), FNV convention (kv),
 hwi_tool.py, mmc_seq/mmc_fast sources.
+
+## Automation as of 2026-12-06 06:00 (all in repo tools/)
+
+- keeper.sh: restarts kgsl_auto (MAXTRY=200) + post_root; pulls chunks.
+- post_wrap.sh: restarts post_root every 5 s (it exits after one cycle).
+- post_root.sh: on a fresh 'ROOT on try' line -> forward 4444 (retried
+  each attempt, 6 s kone timeout) -> kill duplicate readers -> push
+  mmc_fast -> target_sector=next_sec, target_chunks=1, target_chunks2=0 ->
+  start reader -> pull -> advance next_sec (34..202 step 8, then 8151).
+- supervisor.sh: every 20 s: fastboot -> fastboot reboot; 8041/8042
+  offline -> usbreset; kgsl_auto.log stale >12 min -> kill scanner.
+- cron 0d5d9240 (:13,:58) checks the same and, at >=23 chunks, runs the
+  HWI analysis.
+- mmc_fast (host artifact) now: /dev/block/mmcblk0, CMD6 boot1 R1B with
+  1500 ms settle, gpt read only when /data/local/tmp/do_gpt exists, target
+  chunk is the FIRST CMD18, restore loop until access==0.
+- Current blocker: phone adbd wedged ('offline' after reboots); needs a
+  physical power-cycle. Then check /data/local/tmp/wait_mem.sh exists.
