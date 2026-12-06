@@ -70,3 +70,15 @@ write it back, boot TWRP (`keyone-re-artifacts/twrp_mfi.img`).
 - The old "hwi@8151 empty" read was pre-CMD6-fix and invalid.
 - A capable-only GhostLock window is useless; PathTrust blocks /data exec
   once the capable hook is empty (start helpers pre-window).
+
+## Update 23:31 — probe added
+
+`mmc_fast.c` (built, 9176 B) now issues a **single-block (512 B) CMD18**
+probe at `target_sector` right after the verified switch and before the
+8-block chunk reads, printing `fast: probe512 sec=34 rc=...`. Post_root
+pushes this binary at the next ROOT. Interpret:
+- probe rc=0 but 8-block rc=-110 -> transfer-size problem: switch the
+  chunk read to 8 x 512 B single-block reads.
+- probe also -110 -> the card/driver rejects reads after the switch in
+  this state; try reopen-after-switch + CMD8 + delay, or verify the
+  kernel user-FS queue is idle.
