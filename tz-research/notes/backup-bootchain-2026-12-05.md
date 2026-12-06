@@ -1458,3 +1458,15 @@ ROOT window.
 Expect ~1 chunk per successful ROOT (~1 in 2 KGSL tries), so ~46 cycles
 for the full 23-chunk set; the keeper/supervisor/cron already automate
 the cycle, so this runs unattended overnight.
+
+### 2026-12-06 11:24 — clean switch confirmed, pull lost to adb wedge
+
+Window at 11:24:30: cfg=0x08 (user), CMD6 boot1 R1B rc=0, access=1,
+gpt skipped (guard), reader moved on to the target chunk (sector 34)
+with the 1500 ms settle. The result and the pull were lost because
+adbd wedged again right after the window (adb shell/empty output,
+tmp/bbss empty, next_sec stayed 34). Next iteration idea: instead of an
+adb pull after the window, have post_root fetch the chunk through the
+ROOT SHELL itself while the window is alive (e.g. `base64 -w0 bNN.bin`
+via kone and decode on the host), so the data does not depend on adbd
+surviving the window.
