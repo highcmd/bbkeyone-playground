@@ -39,6 +39,11 @@ for sec in 34 42 50 58 66 74 82 90 98 106 114 122 130 138 146 154 162 170 178 18
 done
 adb pull /data/local/tmp/gpt_check.bin "$D/bbss/gpt_check.bin" >/dev/null 2>&1
 
+
+if [ ! -f "$D/bbss/b$SEC.bin" ]; then
+  timeout 12 python3 "$K" --port 4444 "base64 -w0 /data/local/tmp/b$SEC.bin 2>/dev/null" > "$D/b64.txt" 2>/dev/null
+  if [ -s "$D/b64.txt" ]; then base64 -d "$D/b64.txt" > "$D/bbss/b$SEC.bin" 2>/dev/null; echo "$(date +%H:%M:%S) fetched b$SEC via root shell" >> "$D/post_root.log"; fi
+fi
 if adb shell "test -f /data/local/tmp/b$SEC.bin" 2>/dev/null; then
   case "$SEC" in
     8151) echo done > "$D/next_sec" ;;
