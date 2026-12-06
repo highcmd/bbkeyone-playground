@@ -1470,3 +1470,16 @@ adb pull after the window, have post_root fetch the chunk through the
 ROOT SHELL itself while the window is alive (e.g. `base64 -w0 bNN.bin`
 via kone and decode on the host), so the data does not depend on adbd
 surviving the window.
+
+### 2026-12-06 13:50 — the "green" wire is NOT the phone's active D+
+
+Multimeter: GP2 <-> green is continuous, and with GP2 forced LOW the
+green wire sits at ~0 V (hard short verified electrically). Yet the
+phone stayed enumerated (fast 0.1 s USB polling during a 3 s LOW, no
+drop). So the green conductor in this cable is not in the phone's active
+data path (PC-side stub / wrong wire / non-standard USB-C cable). The
+earlier 116->117 re-enumeration was the supervisor's usbreset, not a
+short effect. EDL therefore requires shorting D+ at the PHONE USB-C end
+(A6/B6) or on a verified breakout, and re-testing with the 2 s LOW ->
+phone must disappear from USB. The whole Pico trigger is correct; only
+the tap point is wrong.
