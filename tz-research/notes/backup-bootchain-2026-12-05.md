@@ -1503,3 +1503,16 @@ So a zero rc from the switch is not proof of the access change; the
 reader must ABORT the chunk when `access != 1` (otherwise it reads the
 user LUN). Next iteration: after CMD6, loop CMD8 until access==1 (retry
 the switch up to N times); skip the chunk if it never becomes 1.
+
+### 2026-12-06 16:36 — switch retry needed (try1 succeeds), but CMD18 still -110
+
+Fresh bootloader boot, window 16:36:28, guarded reader:
+cfg=0x08; `switch try 0 rc=0 access=0` (first CMD6 no-op);
+`switch try 1 rc=0 access=1` (retry works); gpt skipped; then
+`CMD18 sec=34 rc=-110 t=0`. So PARTITION_ACCESS=1 IS achievable with a
+retry, yet the first data CMD18 still times out. Next things to try:
+(a) longer settle after the successful switch (2-3 s); (b) one bare CMD8
+then CMD18 1-block (512 B) probe before the 8-block read; (c) reopen the
+fd ONCE more after the successful switch. The reader already retries
+with reopen up to 3 times; capture the full log next window (the root
+shell cat is cut at 3 s).
