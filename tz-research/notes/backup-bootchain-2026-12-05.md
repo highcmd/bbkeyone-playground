@@ -1441,3 +1441,20 @@ every future reader: after the reads, loop the CMD6 user(0) restore until
 CMD8 shows EXT_CSD[179]&7 == 0, print `RESTORE access=<n>` after each
 attempt, and do not exit on failure (keep the process alive retrying);
 run the reader only from the root shell with the window freshly won.
+
+### 2026-12-06 02:00 — only the FIRST CMD18 per window works: read 1 chunk/window
+
+Observed repeatedly through /dev/block/mmcblk0: after the CMD6 boot1
+switch, the first CMD18 returns 0 and every later one returns -110
+(fast, not a real timeout). Plan for the next session: one chunk per
+ROOT window.
+1. mmc_fast: make the target chunk the FIRST CMD18 (skip/pospone the
+   gpt control read - e.g. only read it if /data/local/tmp/do_gpt exists).
+2. post_root.sh: keep $D/next_sec (start 34, list 34..202 step 8 + 8151);
+   before starting the reader write it to /data/local/tmp/target_sector
+   and target_chunks=1; after the pull, advance to the next missing
+   sector. Resume markers b<sec>.done already support this.
+3. Verify restore access==0 after every run (restore loop already in).
+Expect ~1 chunk per successful ROOT (~1 in 2 KGSL tries), so ~46 cycles
+for the full 23-chunk set; the keeper/supervisor/cron already automate
+the cycle, so this runs unattended overnight.
