@@ -15,7 +15,7 @@ import machine, time
 
 DP = 2
 RISE_DELAY_MS = 8    # let "usb:: sdp" latch before grounding the line
-HOLD_MS = 150        # cover the +65 ms force_eDL decision with margin
+HOLD_MS = 150  # relay close ~5-10 ms still lands before the +65 ms decision        # cover the +65 ms force_eDL decision with margin
 RETRY_MS = 700
 
 def wait_high(timeout_ms=90000):
@@ -30,9 +30,9 @@ def wait_high(timeout_ms=90000):
 while True:
     if wait_high():
         time.sleep_ms(RISE_DELAY_MS)
-        machine.Pin(DP, machine.Pin.OUT, value=0)  # short
+        machine.Pin(DP, machine.Pin.OUT, value=1)  # relay ON (active-high) -> D+ shorted
         time.sleep_ms(HOLD_MS)
-        machine.Pin(DP, machine.Pin.IN)            # release
+        machine.Pin(DP, machine.Pin.IN)            # relay off
         time.sleep_ms(RETRY_MS)
     else:
         machine.Pin(DP, machine.Pin.IN)
