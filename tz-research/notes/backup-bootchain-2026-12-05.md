@@ -1483,3 +1483,14 @@ short effect. EDL therefore requires shorting D+ at the PHONE USB-C end
 (A6/B6) or on a verified breakout, and re-testing with the 2 s LOW ->
 phone must disappear from USB. The whole Pico trigger is correct; only
 the tap point is wrong.
+
+### 2026-12-06 14:22 — GPIO direct low (26 ohm) is too weak; relay/N-MOSFET needed
+
+With the corrected Pico tap (multimeter: GND<->GP2 = 26 ohm in LOW,
+GP2<->green = 2 ohm) the phone STILL stayed enumerated during a forced
+LOW, while the owner's hand short (~0 ohm) drops it every time. So the
+RP2040 output impedance (~26 ohm) does not kill the HS link. Solution in
+progress: a relay module driven from GP2 (COM->D+, NO->GND, contact
+~m ohm) or an N-MOSFET/NPN. Timing stays 8 ms after the D+ rise,
+~150 ms hold (relay close ~5-10 ms still lands before the +65 ms
+force_eDL decision).
