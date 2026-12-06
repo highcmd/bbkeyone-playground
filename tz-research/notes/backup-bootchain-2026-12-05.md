@@ -1494,3 +1494,12 @@ progress: a relay module driven from GP2 (COM->D+, NO->GND, contact
 ~m ohm) or an N-MOSFET/NPN. Timing stays 8 ms after the D+ rise,
 ~150 ms hold (relay close ~5-10 ms still lands before the +65 ms
 force_eDL decision).
+
+### 2026-12-06 15:55 — CMD6 rc=0 but access readback 0
+
+Window at 15:55:40: cfg=0x08, `CMD6 boot1 R1B rc=0`, then CMD8 shows
+`access now=0` (expected 1 after the switch; the 19:23 run read back 1).
+So a zero rc from the switch is not proof of the access change; the
+reader must ABORT the chunk when `access != 1` (otherwise it reads the
+user LUN). Next iteration: after CMD6, loop CMD8 until access==1 (retry
+the switch up to N times); skip the chunk if it never becomes 1.
