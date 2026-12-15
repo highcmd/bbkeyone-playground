@@ -1,0 +1,4 @@
+# LineageOS 15.1 bbb100 - warm-jump SD-loop layout (files on exFAT SD via /dev/loopN)
+/dev/block/loop0    /system    ext4    ro,barrier=1                                            wait
+/dev/block/loop1    /vendor    ext4    ro,barrier=1                                            wait
+/dev/block/loop2    /data      ext4    nosuid,nodev,noatime,barrier=1,noauto_da_alloc           wait

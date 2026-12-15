@@ -1,0 +1,1 @@
+# stock /vendor libs needed as link-time modules by source-built (collision) modules

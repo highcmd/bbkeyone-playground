@@ -14,6 +14,23 @@ Everything here is tested on the owner's own, disposable device.
 | Authenticated BIDE replay | **Works (confirmed 2026-12-02), per boot.** The TEE session nonce is read from the kernel `bide_tz` ctx and replayed from a userspace QSEECom client: `2002` with the device BIDE key store returns status 0 with a TEE report hash and ECDSA signature. |
 | Demo / proof | Rooted process writes `/sdcard/root_id.txt` and (best effort) serves a root shell on `127.0.0.1:4444`. |
 
+## Warm-booting LineageOS 15.1 from microSD
+
+The warm-boot port (KGSL root window -> `st3.ko` jump -> LineageOS 15.1 with
+system/vendor/data on the SD card) has a self-contained toolkit in
+[`warmboot/`](warmboot/README.md):
+
+```bash
+./warmboot/build.sh              # kernel Image, initrd.gz, t2.dtb, rootscan, modules
+./warmboot/build-images.sh       # optional: rebuild Lineage system/vendor raw images
+./warmboot/prepare-sd.sh /media/$USER/SDCARD
+./warmboot/run.sh                # with the phone in stock Android + adb enabled
+./warmboot/pull-logs.sh          # after returning to stock
+```
+
+See [`warmboot/README.md`](warmboot/README.md) for prerequisites, target
+specifics, vendor binary patches and recovery notes.
+
 ## Device profile
 
 - SoC: Qualcomm MSM8953 (arm64 kernel, 32-bit ARM userspace exploit)

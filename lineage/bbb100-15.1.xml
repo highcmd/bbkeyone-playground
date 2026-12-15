@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- BlackBerry KEYone (bbb100) - LineageOS 15.1 local manifest.
+     device/blackberry/bbb100, vendor/blackberry/bbb100 and kernel/blackberry/msm8953
+     are local (non-git-remote) directories populated from lineage/from-17.1 and
+     kernel/abY299 by lineage/scripts/populate-15.1.sh. -->
+<manifest>
+  <!-- arm64-only target: skip x86 webview prebuilts (git-lfs, multi-GB) -->
+  <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86" />
+  <remove-project name="LineageOS/android_external_chromium-webview_prebuilt_x86_64" />
+</manifest>

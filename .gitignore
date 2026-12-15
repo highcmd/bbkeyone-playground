@@ -51,3 +51,22 @@ exploits/gonvar/
 exploits/root-key1/
 exploits/cve2215/cve-2019-2215-3.18/
 tools/aarch64-linux-musl-cross/
+
+# ---- warmboot toolkit: keep sources/prebuilt tools, ignore build outputs ----
+warmboot/out/
+!warmboot/files/sd/persist/*.bin
+
+# ---- kernel build tree / LineageOS build output (gigabytes; rebuildable) ----
+builds/
+lineage/src/
+lineage/out/
+lineage/work/
+lineage/from-17.1/
+lineage/dl/
+lineage/host/
+lineage/artifacts/
+lineage/logs/
+lineage/tmp/
+lineage/bin/
+lineage/device-src/
+lineage/kernel/

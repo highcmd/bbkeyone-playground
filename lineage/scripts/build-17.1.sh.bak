@@ -1,0 +1,14 @@
+#!/bin/bash
+# Usage: scripts/build.sh <logname> [targets...]   (default target: bacon)
+L=/home/dev/deeps/keyone-re/lineage
+source $L/env.sh
+$L/scripts/fix-host.sh >/dev/null
+cd $L/src
+source build/envsetup.sh >/dev/null
+lunch lineage_bbb100-userdebug >/dev/null
+LOG=$L/logs/$1.log; shift
+start=$(date +%s)
+m -j16 "${@:-bacon}" > $LOG 2>&1
+rc=$?
+echo "=== rc=$rc elapsed=$(( $(date +%s)-start ))s" >> $LOG
+exit $rc

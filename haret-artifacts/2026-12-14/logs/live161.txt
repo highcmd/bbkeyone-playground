@@ -1,0 +1,26 @@
+vcsa rows=25 cols=80
+l/input/input6
+df[    3.660085] [1970-01-01 11:44:07 GMT+0]synaptics_dsx_i2c 6-0020: fwu_start_
+reflash: Requesting firmware image synaptics/63022-001.img
+hbjfhnjfn
+HARET KEYBOARD TEST: type on the physical keypad now (90s)
+[    3.940413] [1970-01-01 11:44:08 GMT+0]haret-live: shell started on tty0, 90s
+ window
+~ # dfhbjfhnjfnfncxbnfdhwed[    5.254085] [1970-01-01 11:44:09 GMT+0]qpnp_adc_tm
+_req_sts_check: retry error=1001 with 0x6
+[    5.287778] [1970-01-01 11:44:09 GMT+0]random: nonblocking pool is initialize
+d
+jhuewhjrfdxfhfdhdf[    7.830504] [1970-01-01 11:44:12 GMT+0]+++!!!sink mode
+[   63.840338] [1970-01-01 11:45:08 GMT+0]synaptics_dsx_i2c 6-0020: fwu_start_re
+flash: Firmware image synaptics/63022-001.img not available
+[   63.840443] [1970-01-01 11:45:08 GMT+0]synaptics_dsx_i2c 6-0020: fwu_start_re
+flash: End of reflash process
+[   63.840475] [1970-01-01 11:45:08 GMT+0]synaptics_dsx_i2c 6-0020: init_complet
+e=0x01, turn_off=0, lid_state=0, fb_blank=0
+[   63.840500] [1970-01-01 11:45:08 GMT+0]synaptics_dsx_i2c 6-0020: slider=close
+d,  power=awake, touch_obj=0, touch=normal
+[   63.840720] [1970-01-01 11:45:08 GMT+0]synaptics_dsx_i2c 6-0020: fw upgrade f
+ailed. retry count=1
+[   64.840284] [1970-01-01 11:45:09 GMT+0]synaptics_dsx_i2c 6-0020: fwu_start_re
+flash: Requesting firmware image synaptics/63022-001.img
+

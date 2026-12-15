@@ -1,0 +1,58 @@
+I didn't have your tree, so I worked from mainline 3.18 `fbcon.c`/`vt.c` and the downstream msm-3.18 mdss driver as I remember them. Check any line-level claim below against your vendor source before relying on it.
+
+## 1. Why fbcon doesn't bind, and why the late_initcall hangs
+
+**The -ENODEV is suspicious in itself.** In mainline 3.18, once `fb_open()` returns 0, `fbcon_startup()` can only return NULL if `kzalloc(sizeof(struct fbcon_ops))` fails. That essentially never happens at late_initcall time. Everything after that point either returns `display_desc` or crashes; it never returns NULL. `get_default_font()` returning NULL would crash on `font->width`, not return NULL. `try_module_get(NULL)` succeeds for built-in code. So, most likely first:
+
+1. **Your markers are mixing two calls.** The -19 probably comes from the earlier call that the mdss probe makes through the `FB_EVENT_FB_REGISTERED` notifier. There, `mdss_fb_open → mdss_fb_blank_sub(UNBLANK)` can fail because the panel or `op_enable` isn't ready yet. That gives NULL → -ENODEV → `info_idx = -1`, which is also why your first attempt left fbcon unregistered with no error. Your late_initcall's `fb_open`=0 marker would then belong to a second call that never got as far as writing its own return marker.
+2. **Your vendor tree changed `fbcon_startup` or `do_register_con_driver`.** Diff both files against v3.18.71 mainline.
+
+**Most likely cause of the hang: fbcon draws to a NULL `screen_base`.** On many msm-3.18 builds, mdss allocates fb memory lazily. `mdss_fb_mmap` allocates an ION buffer the first time userspace maps fb0, and only then sets `screen_base` and `smem_start`. That would explain why your userspace mmap works. A kernel-side bind before any mmap sends `cfb_fillrect`/`imageblit` to NULL plus an offset while console_lock is held. The oops then has no console to print to, so you get a silent hang. Two secondary hazards:
+- **Locking:** calling `fbcon_fb_registered()` without `console_lock()` held (it expects the caller to hold it, as `do_register_framebuffer` does). That causes races and WARNs.
+- **mdss pan path:** `fbcon_switch → fb_set_var/fb_pan_display` reaches `mdss_fb_pan_display`. That waits for the commit thread and can block, or return -EPERM if the panel power state isn't ON.
+
+The 63-VC re-entry is not a problem. `do_bind_con_driver` only runs `con_init` for VCs that are actually allocated.
+
+**Debugging steps, in priority order:**
+1. **Enable pstore/ramoops** (`CONFIG_PSTORE_RAM` plus a `reserved-memory` ramoops node in your DTB). A warm reset keeps DRAM, so after the crash you can boot Android and read `/sys/fs/pstore/console-ramoops`. This is the most useful change for every other bug in this project too. A cheaper fallback is to write markers to a fixed reserved physical address and read them back through `/dev/mem`.
+2. Log `info->screen_base`, `fix.smem_start` and `fix.smem_len` just before the takeover.
+3. Add markers after `kzalloc`, after the font setup and after `vc_resize`, and tag each one with a call counter.
+
+**A safer way to bind late:** remove the late_initcall and trigger the bind from userspace once the framebuffer is actually usable:
+1. Open `/dev/fb0`, mmap it (this forces the buffer allocation) and do one `FBIOPAN_DISPLAY`. **Keep the fd open.**
+2. Call `ioctl(fd, FBIOPUT_CON2FBMAP, &(struct fb_con2fbmap){.console=1, .framebuffer=0})`. This is what the `con2fbmap` tool does. In 3.18, `set_con2fb_map()` calls `do_fbcon_takeover(0)` itself when fbcon isn't bound, and fbmem's ioctl takes console_lock correctly.
+
+Even if the bind succeeds, mdss (and especially a command-mode panel) won't show changes without a pan/commit. You'd need a periodic `FBIOPAN_DISPLAY` loop; postmarketOS ships `msm-fb-refresher` for exactly this on downstream msm kernels. So a working fbcon still needs userspace help.
+
+## 2. Architecture: go with (a), your kernel plus the TWRP ramdisk
+
+**Why (a):**
+- Your DTB, config and warm-handoff fixes are already proven.
+- (b) brings back everything you deliberately disabled (dwc3, WDT, modem/SMSM/smp2p/IPA bring-up against stale state). You have no source to fix it, the DTB may not match, and the image is unverified.
+- With (b), a watchdog you can't disable will reset the phone mid-operation.
+
+**What matters most for (a):**
+1. **Make "never touch eMMC" a kernel guarantee.** Set `status = "disabled"` on the eMMC controller (`sdhc_1`, usually `sdhci@7824900`) in your DTB. Before jumping, sync Android and remount it read-only. Nothing in userspace can then write to eMMC by accident. Note that a "read-only" ext4 mount still replays the journal unless you add `noload`, so your current /cache mount does write.
+2. **TWRP's init is Android init, not devtmpfs-based.** ueventd coldboots `/dev` from sysfs uevents, so you don't strictly need DEVTMPFS. You do need:
+   - SELinux in the kernel (permissive is fine) or init may panic.
+   - `androidboot.hardware=qcom` on the cmdline.
+   - A working property service.
+3. **Edit the ramdisk:**
+   - Reduce `twrp.fstab` to `/external_sd` (`mmcblk0p1`, vfat/exfat).
+   - Remove `/cache`, `/misc` and `/data` so TWRP doesn't write logs or bootloader messages.
+   - Remove the adbd and mtp services.
+4. **Display:** TWRP's minui on msm uses the `MSMFB_OVERLAY_*` ioctls, which your mdss already has. **Touch:** check the touchscreen driver re-probes after the warm jump; the reset GPIO and firmware load are the usual problems.
+5. **Inspect the community image before using anything from it:** unpack it with magiskboot or unpackbootimg, then check its fstab, init*.rc and kernel version string. Take only the ramdisk.
+
+Also consider that most of TWRP's features (flash, wipe, partition backup) are inherently eMMC operations. If what you really want is "file manager, scripts and backups on SD", a small LVGL fbdev+evdev UI on your Alpine initramfs may end up less work than taming Android init on your kernel.
+
+## 3. The userspace vcsa0 → fb0 renderer is a sound fallback
+
+It's essentially how downstream mdss consoles get done in practice. The gotchas:
+- **Keep `/dev/fb0` open permanently.** When `mdss_fb_release` drops `ref_cnt` to 0, it blanks or powers off the panel.
+- **Pan after every update.** Writes to fb memory don't reach the panel without `FBIOPAN_DISPLAY`.
+- **No poll() on vcs in 3.18.** Read on a timer (about 30–50 ms), diff against the last frame and redraw only cells that changed.
+- **vcsa holds glyph codes, not Unicode.** `/dev/vcsu` only arrived in 4.19, so map through CP437 or the default console map. Use the 4-byte header (rows, cols, x, y) to place the cursor and to detect resizes.
+- **Resizing:** `stty -F /dev/tty0 rows 101 cols 135` (1080/8 × 1620/16) goes through `vt_resize → vc_resize` and works with dummycon. Dummycon has no `con_resize`, so nothing vetoes it. Avoid `VT_RESIZE`: it resizes every VC and is easy to misuse. The shell gets SIGWINCH from the TIOCSWINSZ path.
+- If fbcon ever does bind, it will resize the VCs and draw over your renderer. Pick one or the other.
+- **Pre-userspace panics stay invisible** with this approach, which is one more reason to set up ramoops.
