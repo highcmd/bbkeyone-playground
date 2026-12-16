@@ -23,6 +23,56 @@ The bootloader stays locked and eMMC is not written. The chain is:
 > your own compatible device. Wrong physical memory access can hard-hang the
 > phone (physical power-cycle required).
 
+## Overview (for a team walkthrough)
+
+This section is a plain-language summary of what this research project
+demonstrates. The detail needed to reproduce it is in the sections below.
+
+**What it shows.** A fully patched, locked BlackBerry KEYone (BBB100-2 /
+ABT975, stock Android 8.1, kernel `3.18.71-perf`) can be made to boot an
+unsigned, custom operating system (LineageOS 15.1) entirely from RAM, without
+unlocking the bootloader and without writing a single byte to internal flash
+(eMMC). In other words, the device's verified-boot chain protects the *cold*
+boot path, but the research found a way to swap the running kernel *after* boot.
+
+**Why it matters.** Verified boot is designed to guarantee that only
+BlackBerry-signed software runs. This chain does not break the signature on the
+boot image; instead it reaches a running, trusted system and then replaces the
+kernel in memory. The takeaway for the team: on this platform, a userspace
+memory-corruption bug in a third-party driver is sufficient to defeat kernel
+module signing and run arbitrary code with full kernel privileges at runtime.
+
+**The chain, step by step.**
+
+1. **Entry — a known Qualcomm GPU bug (CVE-2021-1905).** The Adreno/KGSL
+   graphics driver has a use-after-free that is reachable from an ordinary
+   (unprivileged) app. `tools/kgsl-a64-rootscan.c` exploits it to read and write
+   kernel physical memory and promote itself to `uid=0` (root) transiently.
+2. **Disable module signing in RAM.** With that access it flips the kernel's
+   `mod_verify_sig` gate in memory, so the kernel will now accept unsigned
+   modules. No flash is modified; the change lives only in the running kernel.
+3. **Load a loader module and jump.** A custom kernel module (`st3.ko`) is
+   inserted. It copies a patched kernel, initramfs and device tree to fixed RAM
+   addresses and branches into the new kernel with the MMU off — a "warm jump."
+   TrustZone and the modem keep the state they already had from the stock boot.
+4. **Boot LineageOS from a microSD card.** The new kernel mounts LineageOS
+   system/vendor/data images from an SD card as loop devices and starts the
+   Lineage init. The phone is now running LineageOS 15.1.
+
+**Scope and safety constraints (important context for the discussion).**
+
+- **Non-persistent.** Nothing is written to eMMC and the bootloader stays
+  locked. A power-cycle, or the built-in timeout (`haret-ctl`, currently 60
+  minutes), returns the device to untouched stock Android.
+- **Requires local access.** The entry point is an installed app plus USB
+  debugging on an already-booted, unlocked device — this is a local
+  code-execution / privilege-escalation chain, not a remote attack.
+- **Device- and build-specific.** The offsets are hand-derived for this exact
+  firmware; other KEYone builds would need the work redone.
+- **Root cause is a patched-upstream CVE.** CVE-2021-1905 has a public Qualcomm
+  fix; a device on a kernel that carries that patch is not vulnerable to this
+  entry point.
+
 ## Directory contents
 
 ```
@@ -150,11 +200,11 @@ authorized, `adb devices` → `device`):
 4. prints a 20×30 `@` wall, then `insmod st3.ko dry=0`.
 
 The phone leaves stock Android and boots LineageOS. The first boot to the
-launcher takes roughly 40–60 s. The initramfs runs `haret-ctl 1800`, so the
-session automatically reboots to stock after 30 minutes; you can also
+launcher takes roughly 40–60 s. The initramfs runs `haret-ctl 3600`, so the
+session automatically reboots to stock after 60 minutes; you can also
 power-cycle the phone at any time. (The older `init.wrapper` had a separate
 600 s watchdog; it has been removed.) Adjust the timeout in
-`warmboot/files/ramdisk/init.rc` (`service haret-ctl /haret_ctl 1800`) and
+`warmboot/files/ramdisk/init.rc` (`service haret-ctl /haret_ctl 3600`) and
 rebuild the ramdisk if you want a different safety limit.
 
 ### 4. Logs and recovery
