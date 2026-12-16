@@ -748,7 +748,7 @@ on property:persist.sys.recovery_update=true
 
 
 # HARET test helper
-service haret-ctl /haret_ctl 1800
+service haret-ctl /haret_ctl 3600
     class core
     user root
     oneshot
